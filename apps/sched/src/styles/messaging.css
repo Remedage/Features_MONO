@@ -1,0 +1,49 @@
+.patient-contact-form { display: grid; gap: 10px; padding: 13px; border: 1px solid #e3eae2; border-radius: 8px; background: #fbfcfa; }
+.patient-contact-form h4 { margin: 0; color: #516258; font-size: 12px; font-weight: 650; }
+.patient-contact-form .form-field { gap: 5px; margin: 0; }
+.patient-contact-form .form-field > span { color: #75837a; font-size: 10px; }
+.patient-contact-form .form-field input { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #e1e8e1; border-radius: 6px; outline-color: #93aa79; background: #fff; color: #425349; font: inherit; font-size: 11px; }
+.patient-email-consent { display: flex; align-items: flex-start; gap: 7px; color: #78867b; font-size: 10px; line-height: 1.45; }
+.patient-email-consent input { margin: 1px 0 0; accent-color: #6e8f57; }
+.patient-contact-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.patient-contact-actions > span { color: #7c8a80; font-size: 10px; }
+.patient-contact-actions [role='alert'] { color: #a74843; }
+.message-automation-panel { display: grid; gap: 15px; padding: 20px 22px; border-top: 1px solid #e5ebe3; background: #fbfcfa; }
+.message-automation-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.message-automation-heading h3 { margin: 5px 0 0; color: #34463b; font-size: 17px; font-weight: 650; }
+.automation-state { padding: 5px 8px; border-radius: 5px; background: #f0f2ef; color: #738077; font-size: 10px; font-weight: 700; }
+.automation-state.enabled { background: #e9f3df; color: #527242; }
+.message-automation-copy { margin: -7px 0 0; color: #87938b; font-size: 11px; line-height: 1.5; }
+.message-resources-note { padding: 11px 13px; border: 1px solid #e7eadb; border-radius: 7px; background: #fbfaf3; color: #766f4d; font-size: 11px; }
+.message-resources-note strong { font-size: 11px; }
+.message-resources-note ul { display: flex; flex-wrap: wrap; gap: 5px 20px; margin: 8px 0; padding-left: 17px; }
+.message-resources-note li { font-family: var(--mono); font-size: 10px; }
+.message-resources-note > span { color: #958d66; font-size: 10px; }
+.message-automation-form { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 13px 20px; }
+.message-automation-toggle { display: flex; align-items: center; gap: 7px; min-height: 35px; color: #536459; font-size: 11px; }
+.message-automation-toggle input { accent-color: #6e8f57; }
+.message-lead-time { display: grid; gap: 5px; color: #7a887e; font-size: 10px; }
+.message-lead-time > div { display: flex; align-items: center; gap: 7px; }
+.message-lead-time input { width: 70px; box-sizing: border-box; padding: 7px; border: 1px solid #e1e8e1; border-radius: 6px; outline-color: #93aa79; color: #425349; font: inherit; font-size: 11px; }
+.message-automation-form .primary-button { margin-left: auto; }
+.message-automation-error, .message-automation-notice { margin: -4px 0 0; color: #a74843; font-size: 11px; }
+.message-automation-notice { color: #5c7e4e; }
+.message-delivery-list { display: grid; }
+.message-delivery-list-heading { display: flex; align-items: center; justify-content: space-between; padding: 10px 0 7px; border-bottom: 1px solid #e8ede7; }
+.message-delivery-list-heading h4 { margin: 0; color: #56665b; font-size: 11px; font-weight: 650; }
+.message-delivery-list-heading > span { color: #9aa59d; font-size: 10px; }
+.message-delivery-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; border-bottom: 1px solid #edf0ec; }
+.message-delivery-recipient { display: grid; gap: 3px; color: #59695e; font-size: 11px; }
+.message-delivery-recipient small { color: #929d94; font-size: 10px; }
+.message-delivery-status { padding: 4px 7px; border-radius: 5px; background: #eff2ef; color: #77847a; font-size: 9px; font-weight: 700; text-transform: uppercase; }
+.message-delivery-status.status-sent { background: #e9f3df; color: #527242; }
+.message-delivery-status.status-failed { background: #fae9e6; color: #a74843; }
+.message-delivery-status.status-cancelled { background: #f2f2f0; color: #8b928d; }
+.message-delivery-empty { margin: 11px 0 2px; color: #98a39b; font-size: 10px; }
+
+@media (max-width: 650px) {
+  .message-automation-panel { padding: 16px; }
+  .message-automation-form { align-items: flex-start; flex-direction: column; }
+  .message-automation-form .primary-button { margin-left: 0; }
+  .patient-contact-actions { align-items: flex-start; flex-direction: column; }
+}

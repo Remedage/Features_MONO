@@ -1,0 +1,158 @@
+/* Responsive adjustments across the application. */
+@media (max-width: 1100px) {
+  .sidebar { width: 216px; flex-basis: 216px; }
+  .main-content { padding-right: 24px; padding-left: 24px; }
+  .stats-row { grid-template-columns: repeat(3, minmax(110px, 1fr)); }
+  .week-note { display: none; }
+}
+
+@media (max-width: 740px) {
+  .app-shell { display: block; }
+  .sidebar { width: 100%; min-height: 0; height: 56px; flex-direction: row; align-items: center; justify-content: space-between; padding: 0 14px; border-right: 0; border-bottom: 1px solid #e6ebe7; }
+  .sidebar-brand-row { flex: 0 0 auto; }
+  .sidebar-collapse-button { display: none; }
+  .brand { gap: 8px; padding: 0; }
+  .brand-mark { width: 28px; height: 28px; }
+  .brand-name { font-size: 13px; }
+  .brand-name span { font-size: 10px; }
+  .workspace-label, .sidebar-section-heading, .patient-filters, .sidebar-categories, .sidebar-spacer, .sidebar-tip, .profile-card { display: none; }
+  .sidebar-collapsed .sidebar { width: 100%; flex-basis: auto; min-height: 0; height: 56px; flex-direction: row; align-items: center; justify-content: space-between; padding: 0 14px; }
+  .sidebar-collapsed .sidebar-brand-row { flex-direction: row; justify-content: flex-start; gap: 0; }
+  .sidebar-collapsed .brand-name { display: block; }
+  .sidebar-collapsed .main-nav { display: flex; max-width: 64%; overflow-x: auto; margin-top: 0; }
+  .sidebar-collapsed .main-nav .nav-item { min-height: 31px; justify-content: flex-start; gap: 5px; padding: 0 8px; font-size: 10px; }
+  .sidebar-collapsed .nav-label { display: inline; }
+  .sidebar-collapsed .nav-symbol { width: auto; font-size: 15px; }
+  .sidebar-collapsed .profile-card { display: none; }
+  .main-nav { display: flex; gap: 3px; }
+  .main-nav { max-width: 64%; overflow-x: auto; scrollbar-width: none; }
+  .main-nav::-webkit-scrollbar { display: none; }
+  .nav-item { flex: 0 0 auto; white-space: nowrap; }
+  .nav-item { min-height: 31px; gap: 5px; padding: 0 8px; font-size: 10px; }
+  .nav-symbol { width: auto; font-size: 15px; }
+  .nav-count { display: none; }
+  .main-content { padding: 0 15px 14px; }
+  .topbar { min-height: 50px; }
+  .header-workspace { gap: 4px; }
+  .workspace-picker { gap: 4px; font-size: 10px; }
+  .workspace-picker select { max-width: 130px; padding: 5px; font-size: 10px; }
+  .workspace-manage-button { min-height: 27px; padding: 0 6px; font-size: 10px; }
+  .topbar-actions { gap: 7px; }
+  .search-box { width: 170px; height: 29px; }
+  .search-box input { font-size: 10px; }
+  .timezone-picker { height: 29px; padding: 0 5px; }
+  .timezone-picker select { max-width: 84px; font-size: 10px; }
+  .breadcrumb { gap: 6px; font-size: 10px; }
+  .page-heading { margin: 21px 0 13px; }
+  .page-heading h1 { font-size: 25px; }
+  .page-heading p { max-width: 330px; font-size: 11px; }
+  .page-heading .primary-button { min-height: 31px; padding: 0 9px; font-size: 10px; white-space: nowrap; }
+  .demo-banner { align-items: flex-start; font-size: 10px; line-height: 1.4; }
+  .stats-row { gap: 6px; margin-bottom: 11px; }
+  .stat-card { min-height: 57px; gap: 6px; padding: 7px; }
+  .stat-icon { width: 23px; height: 23px; border-radius: 7px; font-size: 14px; }
+  .stat-label { font-size: 10px; letter-spacing: .35px; }
+  .stat-card strong { font-size: 15px; }
+  .stat-card strong small { font-size: 10px; }
+  .calendar-toolbar { min-height: 49px; padding: 0 8px; }
+  .today-button { margin: 0 2px; }
+  .period-controls h2 { max-width: 195px; font-size: 11px; }
+  .view-switch button { min-width: 33px; padding: 0 5px; }
+  .calendar-footer { padding: 0 8px; }
+  .month-calendar { padding: 0 5px; }
+  .month-weekday { min-height: 28px; font-size: 10px; }
+  .month-day-cell { min-height: 72px; gap: 3px; padding: 4px 3px; }
+  .month-day-top { min-height: 18px; }
+  .month-day-number { width: 18px; height: 18px; font-size: 10px; }
+  .month-today-tag { display: none; }
+  .month-event-preview { min-height: 16px; padding: 1px 2px; grid-template-columns: 4px minmax(0, 1fr) auto; gap: 2px; }
+  .month-event-preview i { width: 4px; height: 4px; }
+  .month-event-time { display: none; }
+  .month-event-title { font-size: 9px; }
+  .month-event-kind { font-size: 8px; }
+  .month-more { padding-left: 7px; font-size: 10px; }
+  .legend { gap: 9px; }
+  .legend > span { gap: 4px; font-size: 10px; }
+  .footer-hint { display: none; }
+  .page-footer { font-size: 10px; }
+}
+
+@media (max-width: 470px) {
+  .sidebar { padding: 0 9px; }
+  .brand { gap: 6px; }
+  .brand-name { font-size: 11px; }
+  .brand-name span { letter-spacing: .8px; }
+  .main-nav { gap: 1px; }
+  .nav-item { gap: 3px; padding: 0 5px; font-size: 10px; }
+  .nav-symbol { font-size: 13px; }
+  .main-content { padding-right: 9px; padding-left: 9px; }
+  .search-box { width: 120px; gap: 4px; padding: 0 6px; }
+  .timezone-picker > span { display: none; }
+  .timezone-picker select { max-width: 78px; }
+  .topbar-actions { gap: 5px; }
+  .workspace-picker > span { display: none; }
+  .workspace-picker select { max-width: 105px; }
+  .breadcrumb { gap: 4px; font-size: 10px; }
+  .eyebrow { font-size: 10px; }
+  .page-heading h1 { font-size: 21px; }
+  .page-heading p { max-width: 215px; font-size: 10px; }
+  .stats-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .stat-card { gap: 4px; padding: 6px 4px; }
+  .stat-icon { width: 20px; height: 20px; border-radius: 6px; font-size: 12px; }
+  .stat-label { font-size: 10px; }
+  .stat-card strong { font-size: 14px; }
+  .stat-card strong small { font-size: 10px; }
+  .period-controls { gap: 1px; }
+  .icon-button { width: 21px; }
+  .today-button { height: 23px; font-size: 10px; }
+  .period-controls h2 { max-width: 102px; margin-left: 2px; font-size: 10px; }
+  .view-switch button { min-width: 26px; height: 22px; padding: 0 3px; font-size: 10px; }
+  .month-calendar { padding: 0 3px; }
+  .month-day-cell { min-height: 64px; padding: 3px 2px; }
+  .month-day-number { width: 16px; height: 16px; font-size: 10px; }
+  .month-event-title { font-size: 10px; }
+  .month-more { font-size: 10px; }
+  .legend { gap: 6px; }
+  .legend > span { font-size: 10px; }
+  .legend-dot { width: 5px; height: 5px; }
+  .zone-note { display: none !important; }
+  .form-row { grid-template-columns: 1fr; }
+  .patient-choice-grid { grid-template-columns: 1fr; }
+  .event-modal { padding: 17px; }
+  .upcoming-view { padding: 4px 9px; }
+  .upcoming-event { gap: 8px; }
+  .upcoming-patients { display: none; }
+  .upcoming-arrow { display: none; }
+}
+
+@media (max-width: 740px) {
+  .calendar-toolbar { flex-wrap: wrap; justify-content: flex-start; padding-top: 8px; padding-bottom: 8px; }
+  .view-switch { margin-left: auto; }
+  .message-drafts-layout { grid-template-columns: minmax(0, 1fr); }
+  .message-appointment-list { max-height: 230px; overflow: auto; border-right: 0; border-bottom: 1px solid #e9eeea; }
+  .message-compose-panel { padding: 17px; }
+  .day-view-backdrop { padding: 12px; }
+  .day-view-dialog { max-height: 94vh; }
+  .day-view-header { padding: 15px; }
+  .day-view-header h2 { font-size: 18px; }
+  .day-view-dialog > .calendar-scroll { max-height: calc(94vh - 76px); }
+  .week-inline-panel { height: min(68vh, 680px); min-height: 300px; }
+  .message-feature-header { align-items: flex-start; padding: 17px; }
+  .message-feature-header h2 { font-size: 18px; }
+}
+
+@media (max-width: 470px) {
+  .calendar-toolbar { gap: 7px; }
+  .period-controls { flex-basis: 100%; }
+  .view-switch { width: 100%; margin-left: 0; }
+  .view-switch button { flex: 1; }
+  .message-compose-actions { align-items: flex-start; flex-direction: column; }
+  .message-compose-actions .primary-button { align-self: flex-end; }
+  .day-view-backdrop { padding: 7px; }
+  .day-view-header { padding: 13px; }
+  .day-view-header h2 { font-size: 16px; }
+  .day-view-dialog > .calendar-scroll { max-height: calc(94vh - 68px); }
+  .week-inline-panel { height: min(64vh, 560px); min-height: 280px; }
+  .message-feature-header { gap: 10px; padding: 14px; }
+  .message-feature-count { padding: 6px 7px; font-size: 10px; }
+}

@@ -1,0 +1,1 @@
+CREATE DATABASE remedage_scheduler_test OWNER scheduler_app;

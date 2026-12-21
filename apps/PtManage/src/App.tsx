@@ -1,0 +1,71 @@
+import { BrowserRouter, Link, Navigate, Route, Routes, useNavigate } from "react-router"
+import type { ReactNode } from "react"
+import { useState } from "react"
+import { AuthProvider, useAuth } from "@/components/AuthContext"
+import { DASH } from "@/components/Dash/Dash"
+import { AuthPage } from "@/components/pages/AuthPage"
+import { Patients } from "@/components/pages/Patients"
+import { PatientRecord } from "@/components/pages/PatientRecord"
+
+/** Protects dashboard and patient routes until the browser session is verified. */
+function RequireAuth({ children }: { children: ReactNode }) {
+  const { user, loading } = useAuth()
+  if (loading) return <div className="py-20 text-center text-sm text-slate-500" role="status">Loading workspace...</div>
+  if (!user) return <Navigate to="/login" replace />
+  return children
+}
+
+/** Defines the shared navigation, sign-out action, and route-to-page mapping. */
+function AppRoutes() {
+  const { user, logout } = useAuth()
+  const navigate = useNavigate()
+  const [signOutError, setSignOutError] = useState("")
+
+  /** Ends the session and returns the staff member to the sign-in page. */
+  async function signOut() {
+    setSignOutError("")
+    try {
+      await logout()
+      navigate("/login", { replace: true })
+    } catch {
+      setSignOutError("Could not sign out. Check the API connection and try again.")
+    }
+  }
+
+  return <div className="min-h-screen bg-[#f7faf9] text-slate-900">
+    <header className="border-b border-slate-200/80 bg-white/90">
+      <nav aria-label="Main navigation" className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4 sm:px-8">
+        <Link to="/" className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-900">
+          <span aria-hidden="true" className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-teal-700 text-sm text-white">P</span>
+          PtManage
+        </Link>
+        {user && <div className="flex items-center gap-4 sm:gap-6">
+          <Link to="/patients" className="text-sm font-semibold text-slate-600 transition-colors hover:text-slate-900">Patients</Link>
+          <span className="hidden border-l border-slate-200 pl-5 text-sm text-slate-600 sm:inline">{user.display_name}</span>
+          <button type="button" onClick={() => void signOut()} className="rounded-full border border-slate-200 px-3.5 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50">Sign out</button>
+        </div>}
+      </nav>
+    </header>
+    <main className="mx-auto min-h-[calc(100vh-73px)] max-w-7xl px-4 py-8 sm:px-8 sm:py-10">
+      {signOutError && <p role="alert" className="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{signOutError}</p>}
+      <Routes>
+        <Route path="/login" element={<AuthPage />} />
+        <Route path="/" element={<RequireAuth><DASH /></RequireAuth>} />
+        <Route path="/patients" element={<RequireAuth><Patients /></RequireAuth>} />
+        <Route path="/patients/:patientId" element={<RequireAuth><PatientRecord /></RequireAuth>} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </main>
+  </div>
+}
+
+/** Wraps all routes in browser navigation and shared authentication state. */
+export function App() {
+  return <BrowserRouter>
+    <AuthProvider>
+      <AppRoutes />
+    </AuthProvider>
+  </BrowserRouter>
+}
+
+export default App

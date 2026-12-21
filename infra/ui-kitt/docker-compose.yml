@@ -1,0 +1,57 @@
+services:
+  meddocs-db:
+    image: postgres:19-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: meddocs
+      POSTGRES_USER: meddocs
+      POSTGRES_PASSWORD: ${MEDDOCS_DB_PASSWORD:?Set MEDDOCS_DB_PASSWORD in infra/ui-kitt/.env}
+    ports:
+      - "127.0.0.1:${MEDDOCS_DB_PORT:-5432}:5432"
+    volumes:
+      - meddocs-db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U meddocs -d meddocs"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  ptmanage-db:
+    image: postgres:19-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ptmanage
+      POSTGRES_USER: ptmanage
+      POSTGRES_PASSWORD: ${PTMANAGE_DB_PASSWORD:?Set PTMANAGE_DB_PASSWORD in infra/ui-kitt/.env}
+    ports:
+      - "127.0.0.1:${PTMANAGE_DB_PORT:-5433}:5432"
+    volumes:
+      - ptmanage-db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ptmanage -d ptmanage"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  scheduler-db:
+    image: postgres:19-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: remedage_scheduler
+      POSTGRES_USER: scheduler_app
+      POSTGRES_PASSWORD: ${SCHEDULER_DB_PASSWORD:?Set SCHEDULER_DB_PASSWORD in infra/ui-kitt/.env}
+    ports:
+      - "127.0.0.1:${SCHEDULER_DB_PORT:-55432}:5432"
+    volumes:
+      - scheduler-db-data:/var/lib/postgresql
+      - ./init-scheduler-test.sql:/docker-entrypoint-initdb.d/10-create-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scheduler_app -d remedage_scheduler"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  meddocs-db-data:
+  ptmanage-db-data:
+  scheduler-db-data:

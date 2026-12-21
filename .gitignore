@@ -1,0 +1,22 @@
+AGENTS.MD
+IMPRO.MD
+explanations.md
+
+# Local credentials and environment-specific configuration.
+**/.env
+**/.env.*
+!**/.env.example
+
+# Generated frontend and Python files.
+**/node_modules/
+**/dist/
+**/.venv/
+**/venv/
+**/__pycache__/
+**/.pytest_cache/
+**/*.pyc
+
+# Local PostgreSQL data and exported database backups.
+**/.postgres-data/
+**/*.dump
+**/*.backup

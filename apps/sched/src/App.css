@@ -1,0 +1,8 @@
+@import './styles/layout.css';
+@import './styles/dashboard.css';
+@import './styles/calendar.css';
+@import './styles/events.css';
+@import './styles/auth.css';
+@import './styles/patients.css';
+@import './styles/messaging.css';
+@import './styles/responsive.css';

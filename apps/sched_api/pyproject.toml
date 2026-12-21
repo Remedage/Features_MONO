@@ -1,0 +1,23 @@
+[project]
+name = "backend"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "alembic>=1.14",
+    "fastapi[standard]>=0.168.1",
+    "google-auth>=2.63.7",
+    "psycopg[binary]>=3.2",
+    "pwdlib[argon2]>=0.2",
+    "python-dotenv>=1.0",
+    "sqlalchemy>=2.0",
+    "tzdata>=2024.1",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]

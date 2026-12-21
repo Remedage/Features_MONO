@@ -1,0 +1,76 @@
+@import "@fontsource-variable/dm-sans";
+@import "../../../packages/ui-kit/src/theme.css";
+@import "tailwindcss";
+
+/* Base typography and canvas colors shared by every routed page. */
+:root {
+  font-family: "DM Sans Variable", "DM Sans", sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  color: #102a2c;
+  background: #f7faf9;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+}
+
+@media print {
+  /* The template designer's preview is the only content included in print output. */
+  body * {
+    visibility: hidden !important;
+  }
+
+  .template-preview,
+  .template-preview * {
+    visibility: visible !important;
+  }
+
+  .template-preview {
+    position: fixed !important;
+    inset: 0 auto auto 0;
+    width: 100%;
+    border: 0 !important;
+    background: white !important;
+    padding: 0 !important;
+  }
+
+  .template-preview-controls {
+    display: none !important;
+  }
+
+  .template-preview section {
+    break-inside: avoid;
+  }
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+}
+

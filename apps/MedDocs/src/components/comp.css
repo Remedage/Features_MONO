@@ -1,0 +1,6 @@
+@import 'tailwindcss';
+
+/* Shared text sizing when this component stylesheet is included by a view. */
+text{
+    font-size: var(--text-base);
+}
