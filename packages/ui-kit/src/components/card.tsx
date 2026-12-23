@@ -1,12 +1,12 @@
-import * as React from "react"
-import { cn } from "cn"
+import type { ComponentProps } from "react"
+import { cn } from "../lib/cn"
 
-/** Shared card surface used to group related page content. */
-function Card({
+// Reusable content-card building blocks for library and dashboard layouts.
+export function Card({
   className,
   size = "default",
   ...props
-}: React.ComponentProps<"div"> & { size?: "default" | "sm" }) {
+}: ComponentProps<"div"> & { size?: "default" | "sm" }) {
   return (
     <div
       data-slot="card"
@@ -20,8 +20,7 @@ function Card({
   )
 }
 
-/** Provides the title and optional action area at the top of a card. */
-function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
+export function CardHeader({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       data-slot="card-header"
@@ -34,8 +33,7 @@ function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-/** Styles a card heading for reusable content panels. */
-function CardTitle({ className, ...props }: React.ComponentProps<"div">) {
+export function CardTitle({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       data-slot="card-title"
@@ -45,8 +43,7 @@ function CardTitle({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-/** Styles supporting text beneath a card heading. */
-function CardDescription({ className, ...props }: React.ComponentProps<"div">) {
+export function CardDescription({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       data-slot="card-description"
@@ -56,8 +53,7 @@ function CardDescription({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-/** Positions a secondary action alongside a card heading. */
-function CardAction({ className, ...props }: React.ComponentProps<"div">) {
+export function CardAction({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       data-slot="card-action"
@@ -70,8 +66,7 @@ function CardAction({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-/** Adds standard horizontal spacing around the main content of a card. */
-function CardContent({ className, ...props }: React.ComponentProps<"div">) {
+export function CardContent({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       data-slot="card-content"
@@ -81,8 +76,7 @@ function CardContent({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-/** Adds a separated footer area for card-level actions or notes. */
-function CardFooter({ className, ...props }: React.ComponentProps<"div">) {
+export function CardFooter({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       data-slot="card-footer"
@@ -93,14 +87,4 @@ function CardFooter({ className, ...props }: React.ComponentProps<"div">) {
       {...props}
     />
   )
-}
-
-export {
-  Card,
-  CardHeader,
-  CardFooter,
-  CardTitle,
-  CardAction,
-  CardDescription,
-  CardContent,
 }

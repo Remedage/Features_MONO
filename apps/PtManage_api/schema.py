@@ -114,6 +114,7 @@ class PatientRead(PatientFields):
     """Patient record shape returned to the dashboard and patient pages."""
 
     id: str
+    hospital_id: UUID
     workflow_stage: WorkflowStage
     reception_notes: str | None = None
     assessment_notes: str | None = None
@@ -149,6 +150,7 @@ class TreatmentRead(TreatmentCreate):
     """Treatment entry shape returned to the patient record and print view."""
 
     id: str
+    hospital_id: UUID
     patient_id: str
     created_at: datetime
 
@@ -174,6 +176,7 @@ class PatientDocumentUpdate(BaseModel):
 
 class PatientDocumentRead(BaseModel):
     id: UUID
+    hospital_id: UUID
     patient_id: str
     meddocs_flow_id: UUID
     meddocs_flow_version: int

@@ -5,7 +5,7 @@ let platformCsrfToken = ""
 // Shared client/server types for patient intake, care workflow, treatment, and sign-in.
 export type Stage = "reception" | "assessment" | "treatment" | "follow_up" | "completed"
 export type Patient = {
-  id: string; first_name: string; last_name: string; date_of_birth: string | null
+  id: string; hospital_id: string; first_name: string; last_name: string; date_of_birth: string | null
   phone: string | null; email: string | null; address: string | null; emergency_contact: string | null
   reason_for_visit: string | null; medical_history: string | null; allergies: string | null
   workflow_stage: Stage; reception_notes: string | null; assessment_notes: string | null
@@ -13,7 +13,7 @@ export type Patient = {
   created_at: string; updated_at: string
 }
 export type Treatment = {
-  id: string; patient_id: string; treatment_date: string; diagnosis: string; procedures: string | null
+  id: string; hospital_id: string; patient_id: string; treatment_date: string; diagnosis: string; procedures: string | null
   treatment_plan: string | null; medications: string | null; response: string | null; notes: string | null
   created_at: string
 }
@@ -27,7 +27,7 @@ export type ExpandedMedDocsWorkflow = {
   templates: MedDocsTemplate[]
 }
 export type PatientDocument = {
-  id: string; patient_id: string; meddocs_flow_id: string; meddocs_flow_version: number
+  id: string; hospital_id: string; patient_id: string; meddocs_flow_id: string; meddocs_flow_version: number
   content_snapshot: Record<string, unknown>; status: "draft" | "final" | "archived"; version: number
   created_by_user_id: string; updated_by_user_id: string; supersedes_id: string | null
   archived_at: string | null; created_at: string; updated_at: string

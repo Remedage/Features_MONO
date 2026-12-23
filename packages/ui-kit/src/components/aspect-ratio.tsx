@@ -1,23 +1,18 @@
-import { cn } from "cn"
+import type { ComponentProps, CSSProperties } from "react"
+import { cn } from "../lib/cn"
 
 // Shared layout primitive for keeping media proportions stable in page content.
-function AspectRatio({
+export function AspectRatio({
   ratio,
   className,
   ...props
-}: React.ComponentProps<"div"> & { ratio: number }) {
+}: ComponentProps<"div"> & { ratio: number }) {
   return (
     <div
       data-slot="aspect-ratio"
-      style={
-        {
-          "--ratio": ratio,
-        } as React.CSSProperties
-      }
+      style={{ "--ratio": ratio } as CSSProperties}
       className={cn("relative aspect-(--ratio)", className)}
       {...props}
     />
   )
 }
-
-export { AspectRatio }

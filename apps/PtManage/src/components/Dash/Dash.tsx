@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Activity, ArrowRight, CalendarDays, CheckCircle2, ClipboardList, Users, UserRoundSearch } from "lucide-react"
+import { Activity, ArrowRight, CheckCircle2, ClipboardList, Users } from "lucide-react"
 import { Link } from "react-router"
 import { api, type Patient } from "@/api"
 import { useAuth } from "@/components/AuthContext"
@@ -13,24 +13,6 @@ const capabilityCards = [
       "Create and search patient records, capture intake details, and track care from reception through completion.",
     icon: Users,
     action: true,
-  },
-  {
-    title: "Scheduling Capabilities",
-    status: "To be built",
-    statusClass: "dashboard-status-planned",
-    description:
-      "Appointment planning and follow-up scheduling will make it easier to see what is coming up for each client.",
-    icon: CalendarDays,
-    action: false,
-  },
-  {
-    title: "Patient record view",
-    status: "To be implemented",
-    statusClass: "dashboard-status-planned",
-    description:
-      "A richer patient view is planned to bring personal details, care progress, and treatment history together at a glance.",
-    icon: UserRoundSearch,
-    action: false,
   },
 ] as const
 

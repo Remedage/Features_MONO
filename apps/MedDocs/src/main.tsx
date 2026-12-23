@@ -3,13 +3,10 @@ import { createRoot } from "react-dom/client"
 
 import "./index.css"
 import App from "./App.tsx"
-import { ThemeProvider } from "@/components/theme-provider.tsx"
 
-// Mount the site-wide theme and routed MedDocs interface into the HTML root.
+// Mount the routed application; the shared light theme comes from ui-kit tokens.
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <ThemeProvider>
-      <App />
-    </ThemeProvider>
+    <App />
   </StrictMode>
 )
