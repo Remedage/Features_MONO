@@ -22,14 +22,14 @@ db_dependency = Annotated[Session, Depends(get_db)]
 def list_patients(identity: CurrentIdentity, db: db_dependency) -> list[Patient]:
     return list(db.scalars(
         select(Patient)
-        .where(Patient.owner_id == identity.owner_id)
+        .where(Patient.hospital_id == identity.hospital_id)
         .order_by(Patient.display_name, Patient.id)
     ).all())
 
 
 @router.post('', response_model=PatientRead, status_code=status.HTTP_201_CREATED)
 def create_patient(payload: PatientCreate, identity: CurrentIdentity, db: db_dependency) -> Patient:
-    patient = Patient(owner_id=identity.owner_id, display_name=payload.display_name)
+    patient = Patient(hospital_id=identity.hospital_id, display_name=payload.display_name)
     db.add(patient)
     try:
         db.commit()
@@ -49,7 +49,7 @@ def update_patient_contact(
 ) -> Patient:
     patient = db.scalar(select(Patient).where(
         Patient.id == patient_id,
-        Patient.owner_id == identity.owner_id,
+        Patient.hospital_id == identity.hospital_id,
     ))
     if patient is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Patient was not found.')

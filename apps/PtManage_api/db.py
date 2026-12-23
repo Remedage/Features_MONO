@@ -1,21 +1,41 @@
-"""PostgreSQL storage for authentication, patients, and treatment history."""
+"""PostgreSQL storage for patients, treatments, and patient documents."""
 
 from __future__ import annotations
 
 import os
+from contextvars import ContextVar
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
+from uuid import UUID
 
 import psycopg
 from dotenv import load_dotenv
 from psycopg import sql
-from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 
 load_dotenv(Path(__file__).with_name(".env"), override=False)
+
+_request_hospital_id: ContextVar[UUID | None] = ContextVar("ptmanage_request_hospital_id", default=None)
+
+
+def set_request_hospital(hospital_id: UUID | None):
+    """Bind database row-level security to the hospital authorized for this request."""
+    return _request_hospital_id.set(hospital_id)
+
+
+def reset_request_hospital(token) -> None:
+    _request_hospital_id.reset(token)
+
+
+def _require_hospital_context() -> UUID:
+    hospital_id = _request_hospital_id.get()
+    if hospital_id is None:
+        raise RuntimeError("A platform-authorized hospital context is required for patient data.")
+    return hospital_id
 
 
 PATIENT_COLUMNS = {
@@ -55,10 +75,14 @@ def _connect() -> psycopg.Connection[dict[str, Any]]:
     if not database_url:
         raise RuntimeError("DATABASE_URL must be configured")
     # Psycopg types connect() as tuple-row-only even when dict_row is supplied.
-    return cast(
+    connection = cast(
         psycopg.Connection[dict[str, Any]],
         psycopg.connect(database_url, row_factory=dict_row),  # pyright: ignore[reportArgumentType]
     )
+    hospital_id = _request_hospital_id.get()
+    if hospital_id is not None:
+        connection.execute("SELECT set_config('app.hospital_id', %s, true)", (str(hospital_id),))
+    return connection
 
 
 def _now() -> datetime:
@@ -90,179 +114,6 @@ def _insert_record(table: str, values: dict[str, Any]) -> dict[str, Any]:
             return record
 
 
-def initialize_database() -> None:
-    """Create the local application tables and indexes if they do not exist."""
-    statements = (
-        """
-        CREATE TABLE IF NOT EXISTS users (
-            id TEXT PRIMARY KEY,
-            display_name TEXT NOT NULL,
-            email TEXT NOT NULL UNIQUE,
-            password_hash TEXT,
-            google_sub TEXT UNIQUE,
-            setup_owner BOOLEAN NOT NULL DEFAULT FALSE,
-            created_at TIMESTAMPTZ NOT NULL
-        )
-        """,
-        """
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_single_setup_owner
-        ON users (setup_owner) WHERE setup_owner
-        """,
-        """
-        CREATE TABLE IF NOT EXISTS sessions (
-            id TEXT PRIMARY KEY,
-            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            token_hash TEXT NOT NULL UNIQUE,
-            expires_at TIMESTAMPTZ NOT NULL,
-            created_at TIMESTAMPTZ NOT NULL
-        )
-        """,
-        "CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry ON sessions (expires_at)",
-        "CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON sessions (user_id)",
-        """
-        CREATE TABLE IF NOT EXISTS patients (
-            id TEXT PRIMARY KEY,
-            first_name TEXT NOT NULL,
-            last_name TEXT NOT NULL,
-            date_of_birth DATE,
-            phone TEXT,
-            email TEXT,
-            address TEXT,
-            emergency_contact TEXT,
-            reason_for_visit TEXT,
-            medical_history TEXT,
-            allergies TEXT,
-            workflow_stage TEXT NOT NULL DEFAULT 'reception'
-                CHECK (workflow_stage IN ('reception', 'assessment', 'treatment', 'follow_up', 'completed')),
-            reception_notes TEXT,
-            assessment_notes TEXT,
-            treatment_plan TEXT,
-            follow_up_notes TEXT,
-            completion_notes TEXT,
-            created_at TIMESTAMPTZ NOT NULL,
-            updated_at TIMESTAMPTZ NOT NULL
-        )
-        """,
-        "CREATE INDEX IF NOT EXISTS idx_patients_name ON patients (LOWER(last_name), LOWER(first_name))",
-        "CREATE INDEX IF NOT EXISTS idx_patients_phone ON patients (phone)",
-        """
-        CREATE TABLE IF NOT EXISTS treatments (
-            id TEXT PRIMARY KEY,
-            patient_id TEXT NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
-            treatment_date DATE NOT NULL,
-            diagnosis TEXT NOT NULL,
-            procedures TEXT,
-            treatment_plan TEXT,
-            medications TEXT,
-            response TEXT,
-            notes TEXT,
-            created_at TIMESTAMPTZ NOT NULL
-        )
-        """,
-        """
-        CREATE INDEX IF NOT EXISTS idx_treatments_patient_date
-        ON treatments (patient_id, treatment_date DESC, created_at DESC)
-        """,
-    )
-    with _connect() as connection:
-        with connection.cursor() as cursor:
-            for statement in statements:
-                cursor.execute(statement)
-
-
-def initial_account_exists() -> bool:
-    """Tell the sign-in setup flow whether a first administrator already exists."""
-    with _connect() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT EXISTS (SELECT 1 FROM users WHERE setup_owner) AS present")
-            result = cursor.fetchone()
-            return bool(result and result["present"])
-
-
-def get_user_by_email(email: str) -> dict[str, Any] | None:
-    """Find an account by normalized email for password or Google sign-in."""
-    with _connect() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT * FROM users WHERE email = %s", (email,))
-            return cursor.fetchone()
-
-
-def get_user_by_google_sub(subject: str) -> dict[str, Any] | None:
-    """Find the account linked to a Google identity during OAuth sign-in."""
-    with _connect() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT * FROM users WHERE google_sub = %s", (subject,))
-            return cursor.fetchone()
-
-
-def link_google_identity(user_id: str, subject: str) -> dict[str, Any] | None:
-    """Attach a Google identity to an email-matched account only once."""
-    try:
-        with _connect() as connection:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    UPDATE users
-                    SET google_sub = %s
-                    WHERE id = %s AND (google_sub IS NULL OR google_sub = %s)
-                    RETURNING *
-                    """,
-                    (subject, user_id, subject),
-                )
-                return cursor.fetchone()
-    except UniqueViolation:
-        return None
-
-
-def create_initial_user(values: dict[str, Any]) -> dict[str, Any]:
-    """Create the workspace's first administrator from setup or Google sign-in."""
-    user = {
-        **values,
-        "password_hash": values.get("password_hash"),
-        "google_sub": values.get("google_sub"),
-        "setup_owner": True,
-    }
-    _insert_record("users", user)
-    return user
-
-
-def create_session(user_id: str, token_hash: str, expires_at: datetime) -> None:
-    """Persist a hashed browser session for authenticated API requests."""
-    with _connect() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute("DELETE FROM sessions WHERE expires_at <= %s", (_now(),))
-            cursor.execute(
-                """
-                INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at)
-                VALUES (%s, %s, %s, %s, %s)
-                """,
-                (str(uuid4()), user_id, token_hash, expires_at, _now()),
-            )
-
-
-def get_user_for_session(token_hash: str) -> dict[str, Any] | None:
-    """Resolve an unexpired browser session to its account for protected routes."""
-    with _connect() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT users.*
-                FROM users
-                JOIN sessions ON sessions.user_id = users.id
-                WHERE sessions.token_hash = %s AND sessions.expires_at > %s
-                """,
-                (token_hash, _now()),
-            )
-            return cursor.fetchone()
-
-
-def delete_session(token_hash: str) -> None:
-    """Remove a browser session when the user signs out."""
-    with _connect() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute("DELETE FROM sessions WHERE token_hash = %s", (token_hash,))
-
-
 def create_patient(values: dict[str, Any]) -> dict[str, Any]:
     """Persist a new reception-stage record submitted from the Patients page."""
     patient_values = {key: value for key, value in values.items() if key in PATIENT_COLUMNS}
@@ -273,6 +124,7 @@ def create_patient(values: dict[str, Any]) -> dict[str, Any]:
         "patients",
         {
             "id": str(uuid4()),
+        "hospital_id": _require_hospital_context(),
             **patient_values,
             "workflow_stage": "reception",
             "created_at": now,
@@ -313,6 +165,22 @@ def list_patients(search: str | None, limit: int) -> list[dict[str, Any]]:
                     "SELECT * FROM patients ORDER BY created_at DESC LIMIT %s",
                     (limit,),
                 )
+            return list(cursor.fetchall())
+
+
+def list_patient_references(limit: int, offset: int) -> list[dict[str, str]]:
+    """Return only stable IDs and display names for the authorized hospital."""
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT id, trim(first_name || ' ' || last_name) AS display_name
+                FROM patients
+                ORDER BY created_at, id
+                LIMIT %s OFFSET %s
+                """,
+                (limit, offset),
+            )
             return list(cursor.fetchall())
 
 
@@ -360,6 +228,7 @@ def create_treatment(patient_id: str, values: dict[str, Any]) -> dict[str, Any]:
         treatment_values["treatment_date"] = _date_value(treatment_values["treatment_date"])
     treatment = {
         "id": str(uuid4()),
+        "hospital_id": _require_hospital_context(),
         "patient_id": patient_id,
         **treatment_values,
         "created_at": _now(),
@@ -398,3 +267,118 @@ def list_treatments(patient_id: str) -> list[dict[str, Any]]:
                 (patient_id,),
             )
             return list(cursor.fetchall())
+
+
+def list_patient_documents(patient_id: str) -> list[dict[str, Any]]:
+    """List one patient's document instances under the current hospital RLS context."""
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT * FROM patient_documents WHERE patient_id = %s ORDER BY updated_at DESC, id DESC",
+                (patient_id,),
+            )
+            return list(cursor.fetchall())
+
+
+def get_patient_document(document_id: str, patient_id: str) -> dict[str, Any] | None:
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT * FROM patient_documents WHERE id = %s AND patient_id = %s",
+                (document_id, patient_id),
+            )
+            return cursor.fetchone()
+
+
+def create_patient_document(
+    *,
+    patient_id: str,
+    flow_id: str,
+    flow_version: int,
+    content_snapshot: dict[str, Any],
+    user_id: UUID,
+    supersedes_id: str | None = None,
+    version: int = 1,
+) -> dict[str, Any] | None:
+    hospital_id = _require_hospital_context()
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT id FROM patients WHERE id = %s", (patient_id,))
+            if cursor.fetchone() is None:
+                return None
+            cursor.execute(
+                """
+                INSERT INTO patient_documents (
+                    hospital_id, patient_id, meddocs_flow_id, meddocs_flow_version,
+                    content_snapshot, status, version, created_by_user_id,
+                    updated_by_user_id, supersedes_id, created_at, updated_at
+                ) VALUES (%s, %s, %s, %s, %s, 'draft', %s, %s, %s, %s, %s, %s)
+                RETURNING *
+                """,
+                (
+                    hospital_id,
+                    patient_id,
+                    flow_id,
+                    flow_version,
+                    Jsonb(content_snapshot),
+                    version,
+                    user_id,
+                    user_id,
+                    supersedes_id,
+                    _now(),
+                    _now(),
+                ),
+            )
+            return cursor.fetchone()
+
+
+def update_patient_document(
+    document_id: str,
+    patient_id: str,
+    content_snapshot: dict[str, Any],
+    user_id: UUID,
+) -> dict[str, Any] | None:
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE patient_documents
+                SET content_snapshot = %s, updated_by_user_id = %s,
+                    version = version + 1, updated_at = %s
+                WHERE id = %s AND patient_id = %s AND status = 'draft'
+                RETURNING *
+                """,
+                (Jsonb(content_snapshot), user_id, _now(), document_id, patient_id),
+            )
+            return cursor.fetchone()
+
+
+def finalize_patient_document(document_id: str, patient_id: str, user_id: UUID) -> dict[str, Any] | None:
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE patient_documents
+                SET status = 'final', updated_by_user_id = %s, updated_at = %s
+                WHERE id = %s AND patient_id = %s AND status = 'draft'
+                RETURNING *
+                """,
+                (user_id, _now(), document_id, patient_id),
+            )
+            return cursor.fetchone()
+
+
+def archive_patient_document(document_id: str, patient_id: str, user_id: UUID) -> dict[str, Any] | None:
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE patient_documents
+                SET status = 'archived', archived_at = %s,
+                    updated_by_user_id = %s, updated_at = %s
+                WHERE id = %s AND patient_id = %s AND status <> 'archived'
+                RETURNING *
+                """,
+                (_now(), user_id, _now(), document_id, patient_id),
+            )
+            return cursor.fetchone()

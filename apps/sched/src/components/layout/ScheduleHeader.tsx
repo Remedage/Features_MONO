@@ -1,5 +1,4 @@
 import type { Dispatch, SetStateAction } from 'react'
-import type { Workspace } from '../../api/client.ts'
 import { TIME_ZONES } from '../../api/schedule.ts'
 
 type ScheduleHeaderProps = {
@@ -7,10 +6,7 @@ type ScheduleHeaderProps = {
   onSearchChange: Dispatch<SetStateAction<string>>
   timeZone: string
   onTimeZoneChange: Dispatch<SetStateAction<string>>
-  workspaces: Workspace[]
-  activeWorkspaceId: string
-  onWorkspaceChange: (workspaceId: string) => void
-  onManageWorkspace: () => void
+  hospitalName: string
 }
 
 export function ScheduleHeader({
@@ -18,22 +14,11 @@ export function ScheduleHeader({
   onSearchChange,
   timeZone,
   onTimeZoneChange,
-  workspaces,
-  activeWorkspaceId,
-  onWorkspaceChange,
-  onManageWorkspace,
+  hospitalName,
 }: ScheduleHeaderProps) {
   return (
     <header className="topbar">
-      <div className="header-workspace">
-        <label className="workspace-picker">
-          <span>Calendar</span>
-          <select aria-label="Active calendar" value={activeWorkspaceId} onChange={(event) => onWorkspaceChange(event.target.value)}>
-            {workspaces.map((workspace) => <option value={workspace.id} key={workspace.id}>{workspace.name}</option>)}
-          </select>
-        </label>
-        <button type="button" className="workspace-manage-button" onClick={onManageWorkspace}>Members</button>
-      </div>
+      <div className="hospital-calendar-label"><span>Hospital schedule</span><strong>{hospitalName}</strong></div>
       <div className="topbar-actions">
         <label className="search-box">
           <span aria-hidden="true">⌕</span>

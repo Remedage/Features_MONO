@@ -1,6 +1,8 @@
 AGENTS.MD
 IMPRO.MD
 explanations.md
+platform-identity-decision-checklist.md
+platform-identity-patient-contract.md
 
 # Local credentials and environment-specific configuration.
 **/.env

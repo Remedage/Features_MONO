@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { CalendarDays } from "lucide-react"
 import { Link, useParams } from "react-router"
+import { API_BASE_URL, platformFetch } from "../../api-base"
 import { useAuth } from "../auth-context"
 
 type FieldType = "notes" | "text" | "number" | "date" | "time" | "table" | "image"
@@ -57,8 +58,6 @@ type EntrySection = {
   templateTitle: string
   fields: EntryField[]
 }
-
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "")
 
 /** Expands ordered workflow references into blank entry sections for the workflow-use page. */
 function makeEntrySections(workflow: Workflow, sourceTemplates: Map<string, TemplateDefinition>): EntrySection[] {
@@ -127,14 +126,14 @@ function WorkflowEntryContent({ workflowId, token, setIdToken }: {
   useEffect(() => {
     const controller = new AbortController()
 
-    fetch(`${API_BASE_URL}/api/me/workflows/${encodeURIComponent(workflowId)}`, {
+    platformFetch(`${API_BASE_URL}/api/me/workflows/${encodeURIComponent(workflowId)}`, {
       headers: { Authorization: `Bearer ${token}` },
       signal: controller.signal,
     })
       .then(async (response) => {
         if (response.status === 401) {
           setIdToken(null)
-          throw new Error("Your Google sign-in expired. Sign in again.")
+          throw new Error("Your portal session or hospital access is no longer active. Sign in through the project portal.")
         }
         if (!response.ok) throw new Error("Could not load this workflow.")
         return response.json() as Promise<Workflow>
@@ -142,17 +141,17 @@ function WorkflowEntryContent({ workflowId, token, setIdToken }: {
       .then(async (loadedWorkflow) => {
         const [privateResponse, systemTemplates] = await Promise.all([
           loadedWorkflow.steps.some((step) => step.template_type === "private")
-            ? fetch(`${API_BASE_URL}/api/me/templates`, { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal })
+            ? platformFetch(`${API_BASE_URL}/api/me/templates`, { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal })
             : Promise.resolve(null),
           Promise.all(loadedWorkflow.steps.filter((step) => step.template_type === "system").map(async (step): Promise<[string, TemplateDefinition]> => {
-            const response = await fetch(`${API_BASE_URL}/api/templates/${encodeURIComponent(step.template_id)}`, { signal: controller.signal })
+            const response = await platformFetch(`${API_BASE_URL}/api/templates/${encodeURIComponent(step.template_id)}`, { signal: controller.signal })
             if (!response.ok) throw new Error("A system template used by this workflow is no longer available.")
             return [`system:${step.template_id}`, await response.json() as TemplateDefinition]
           })),
         ])
         if (privateResponse?.status === 401) {
           setIdToken(null)
-          throw new Error("Your Google sign-in expired. Sign in again.")
+          throw new Error("Your portal session or hospital access is no longer active. Sign in through the project portal.")
         }
         if (privateResponse && !privateResponse.ok) throw new Error("Could not load your private templates.")
         const privateTemplates = privateResponse ? await privateResponse.json() as (TemplateDefinition & { id: string })[] : []

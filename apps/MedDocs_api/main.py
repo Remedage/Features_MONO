@@ -73,13 +73,9 @@ async def lifespan(_: FastAPI):
 
 allowed_origins = [
     origin.strip()
-    for origin in os.getenv(
-        "MEDDOCS_ALLOWED_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173",
-    ).split(",")
+    for origin in os.getenv("MEDDOCS_ALLOWED_ORIGINS", "").split(",")
     if origin.strip()
 ]
-
 app = FastAPI(
     title="MedDocs API",
     description="API for the MedDocs medical documentation composer.",
@@ -89,9 +85,9 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
-    allow_credentials=False,
+    allow_credentials=True,
     allow_methods=["GET", "POST"],
-    allow_headers=["Accept", "Authorization", "Content-Type"],
+    allow_headers=["Accept", "Authorization", "Content-Type", "X-Platform-CSRF"],
 )
 
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { Link } from "react-router"
+import { API_BASE_URL, platformFetch } from "../../api-base"
 import { useAuth } from "../auth-context"
 import { templates } from "./TempMark"
 
@@ -16,8 +17,6 @@ type PrivateTemplate = {
   title: string
   category: string
 }
-
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "")
 
 /** Workflow composer (/workflows): selects, orders, and saves reusable template references. */
 export function WorkflowBuilder() {
@@ -45,7 +44,7 @@ export function WorkflowBuilder() {
 
   useEffect(() => {
     const controller = new AbortController()
-    fetch(`${API_BASE_URL}/api/templates`, { signal: controller.signal })
+    platformFetch(`${API_BASE_URL}/api/templates`, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("System templates are unavailable.")
         return response.json() as Promise<{ slug: string; title: string; category: string }[]>
@@ -67,14 +66,14 @@ export function WorkflowBuilder() {
     if (!idToken) return
 
     const controller = new AbortController()
-    fetch(`${API_BASE_URL}/api/me/templates`, {
+    platformFetch(`${API_BASE_URL}/api/me/templates`, {
       headers: { Authorization: `Bearer ${idToken}` },
       signal: controller.signal,
     })
       .then(async (templateResponse) => {
         if (templateResponse.status === 401) {
           setIdToken(null)
-          throw new Error("Your Google sign-in expired. Sign in again.")
+          throw new Error("Your portal session or hospital access is no longer active. Sign in through the project portal.")
         }
         if (!templateResponse.ok) throw new Error("Could not load your private templates.")
         const savedTemplates = await templateResponse.json() as PrivateTemplate[]
@@ -131,7 +130,7 @@ export function WorkflowBuilder() {
     setError("")
     setStatusMessage("")
     try {
-      const response = await fetch(`${API_BASE_URL}/api/me/workflows`, {
+      const response = await platformFetch(`${API_BASE_URL}/api/me/workflows`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${idToken}`,
@@ -145,7 +144,7 @@ export function WorkflowBuilder() {
       })
       if (response.status === 401) {
         setIdToken(null)
-        throw new Error("Your Google sign-in expired. Sign in again.")
+        throw new Error("Your portal session or hospital access is no longer active. Sign in through the project portal.")
       }
       if (!response.ok) {
         const result = await response.json().catch(() => null) as { detail?: string } | null

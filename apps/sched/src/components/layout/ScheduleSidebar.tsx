@@ -69,7 +69,7 @@ export function ScheduleSidebar({
         </button>
       </div>
 
-      <div className="workspace-label">SCHEDULE</div>
+      <div className="sidebar-section-label">SCHEDULE</div>
       <nav className="main-nav" aria-label="Schedule views">
         <button type="button" aria-label="Month calendar" title="Month calendar" className={view === 'month' && !isDayViewOpen && !isWeekViewOpen ? 'nav-item active' : 'nav-item'} onClick={() => onViewChange('month')}>
           <span className="nav-symbol grid-symbol" aria-hidden="true">▦</span><span className="nav-label">Month calendar</span>
@@ -108,7 +108,7 @@ export function ScheduleSidebar({
         ) : (
           <>
             <button className="sidebar-add-button" onClick={onBeginPatient}>＋ Add patient</button>
-            <button className="sidebar-add-button patient-import-trigger" onClick={onImportPatients}>↥ Import patients</button>
+            <button className="sidebar-add-button patient-import-trigger" onClick={onImportPatients}>↥ Sync patients</button>
           </>
         )}
       </div>

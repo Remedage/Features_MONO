@@ -1,7 +1,6 @@
-import { GoogleLogin, GoogleOAuthProvider } from "@react-oauth/google"
-import { useState } from "react"
 import { BrowserRouter, Link, Route, Routes } from "react-router"
 
+import { PLATFORM_API_URL, portalLoginUrl } from "./api-base"
 import { AuthProvider, useAuth } from "./components/auth-context"
 import { DocumentEntry } from "./components/DocTemplates/DocumentEntry"
 import { TEMPMARK } from "./components/DocTemplates/TempMark"
@@ -15,32 +14,22 @@ import { HERO } from "./components/pages/hero"
 /** Renders Google sign-in and sign-out controls in the shared site navigation. */
 function NavigationAuthControl() {
   const { idToken, setIdToken } = useAuth()
-  const [authError, setAuthError] = useState("")
-  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID
-
-  if (!googleClientId) {
-    return <span className="ml-auto text-sm text-slate-500">Sign-in unavailable</span>
-  }
 
   return (
     <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
       {idToken
         ? <>
-            <span className="text-sm font-medium text-teal-800">Signed in with Google</span>
-            <button type="button" onClick={() => { setIdToken(null); setAuthError("") }} className="rounded-lg border px-3 py-2 text-sm font-medium hover:bg-slate-50">Sign out</button>
-          </>
-        : <GoogleLogin
-            onSuccess={(response) => {
-              if (response.credential) {
-                setIdToken(response.credential)
-                setAuthError("")
-              } else {
-                setAuthError("Google sign-in did not return a valid identity token.")
+            <span className="text-sm font-medium text-teal-800">Signed in through the portal</span>
+            <button type="button" onClick={async () => {
+              try {
+                await fetch(`${PLATFORM_API_URL}/api/auth/logout`, { method: "POST", credentials: "include", headers: { "X-Platform-CSRF": (await (await fetch(`${PLATFORM_API_URL}/api/session`, { credentials: "include" })).json()).csrf_token } })
+              } finally {
+                setIdToken(null)
+                window.location.assign(`${PLATFORM_API_URL}/`)
               }
-            }}
-            onError={() => setAuthError("Google sign-in failed. Please try again.")}
-          />}
-      {authError && <p role="alert" className="w-full text-right text-xs text-red-700">{authError}</p>}
+            }} className="rounded-lg border px-3 py-2 text-sm font-medium hover:bg-slate-50">Sign out</button>
+          </>
+        : <a className="rounded-lg border px-3 py-2 text-sm font-medium hover:bg-slate-50" href={portalLoginUrl()}>Sign in through portal</a>}
     </div>
   )
 }
@@ -93,13 +82,9 @@ function AppRoutes() {
 
 /** Provides app-wide auth state and configures Google OAuth when its client ID exists. */
 export function App() {
-  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID
-
   return (
     <AuthProvider>
-      {googleClientId
-        ? <GoogleOAuthProvider clientId={googleClientId}><AppRoutes /></GoogleOAuthProvider>
-        : <AppRoutes />}
+      <AppRoutes />
     </AuthProvider>
   )
 }

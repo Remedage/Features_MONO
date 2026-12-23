@@ -2,6 +2,8 @@
 
 from datetime import date, datetime
 from enum import StrEnum
+from typing import Any
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -14,72 +16,6 @@ class WorkflowStage(StrEnum):
     TREATMENT = "treatment"
     FOLLOW_UP = "follow_up"
     COMPLETED = "completed"
-
-
-class AuthEmailFields(BaseModel):
-    """Shared validated email payload fields for the sign-in API."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    email: str = Field(min_length=3, max_length=254)
-
-    @field_validator("email")
-    @classmethod
-    def normalize_and_validate_email(cls, value: str) -> str:
-        """Normalize email addresses before account lookup or creation."""
-        normalized = value.strip().lower()
-        local, separator, domain = normalized.partition("@")
-        if (
-            normalized.count("@") != 1
-            or not separator
-            or not local
-            or "." not in domain
-            or domain.startswith(".")
-            or domain.endswith(".")
-            or ".." in domain
-            or any(char.isspace() for char in normalized)
-        ):
-            raise ValueError("Enter a valid email address")
-        return normalized
-
-
-class AuthSetupRequest(AuthEmailFields):
-    """Request body accepted when creating the workspace's first administrator."""
-
-    display_name: str = Field(min_length=1, max_length=100)
-    password: str = Field(min_length=12, max_length=128)
-
-    @field_validator("display_name")
-    @classmethod
-    def strip_display_name(cls, value: str) -> str:
-        """Require a non-empty display name for the shared navigation."""
-        value = value.strip()
-        if not value:
-            raise ValueError("Enter a name")
-        return value
-
-
-class AuthLoginRequest(AuthEmailFields):
-    """Credentials submitted by the sign-in form."""
-
-    password: str = Field(min_length=1, max_length=128)
-
-
-class AuthUserRead(BaseModel):
-    """Safe public user fields returned to AuthContext and the app header."""
-
-    id: str
-    display_name: str
-    email: str
-    created_at: datetime
-
-
-class AuthStatus(BaseModel):
-    """Session and setup state used to decide which authentication screen to show."""
-
-    setup_required: bool
-    authenticated: bool
-    user: AuthUserRead | None = None
 
 
 class PatientFields(BaseModel):
@@ -188,6 +124,13 @@ class PatientRead(PatientFields):
     updated_at: datetime
 
 
+class PatientReferenceRead(BaseModel):
+    """Minimal patient fields shared with Scheduler by stable PtManage ID."""
+
+    id: str
+    display_name: str
+
+
 class TreatmentCreate(BaseModel):
     """Treatment form payload accepted by the patient-record treatment history."""
 
@@ -210,9 +153,45 @@ class TreatmentRead(TreatmentCreate):
     created_at: datetime
 
 
+class PatientDocumentStatus(StrEnum):
+    DRAFT = "draft"
+    FINAL = "final"
+    ARCHIVED = "archived"
+
+
+class PatientDocumentCreate(BaseModel):
+    """Entered content for a patient-specific run of a verified MedDocs flow."""
+
+    model_config = ConfigDict(extra="forbid")
+    flow_id: UUID
+    content_snapshot: dict[str, Any] = Field(max_length=1000)
+
+
+class PatientDocumentUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content_snapshot: dict[str, Any] = Field(max_length=1000)
+
+
+class PatientDocumentRead(BaseModel):
+    id: UUID
+    patient_id: str
+    meddocs_flow_id: UUID
+    meddocs_flow_version: int
+    content_snapshot: dict[str, Any]
+    status: PatientDocumentStatus
+    version: int
+    created_by_user_id: UUID
+    updated_by_user_id: UUID
+    supersedes_id: UUID | None = None
+    archived_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
 class PatientSummary(BaseModel):
-    """Structured patient and treatment data used to prepare a print summary."""
+    """Structured patient, treatment, and document data used by the summary export."""
 
     patient: PatientRead
     treatments: list[TreatmentRead]
+    documents: list[PatientDocumentRead]
     generated_at: datetime

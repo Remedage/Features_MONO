@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router"
+import { API_BASE_URL, platformFetch } from "../../api-base"
 
 // Bundled read-only preview shown if the API catalog is unavailable.
 export const templates = [
@@ -41,8 +42,7 @@ export function TEMPMARK() {
   const [category, setCategory] = useState("All categories")
   useEffect(() => {
     const controller = new AbortController()
-    const apiBase = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "")
-    fetch(`${apiBase}/api/templates`, { signal: controller.signal })
+    platformFetch(`${API_BASE_URL}/api/templates`, { signal: controller.signal })
       .then((response) => {
         if (!response.ok) throw new Error("Catalog unavailable")
         return response.json()

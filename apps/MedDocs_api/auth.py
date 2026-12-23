@@ -1,89 +1,90 @@
-"""Google OIDC token verification for authenticated API requests."""
+"""Authenticate MedDocs requests through the central Remedage platform API."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from dataclasses import dataclass
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
+from urllib.request import Request as URLRequest, urlopen
+from uuid import UUID
 
-import jwt
-from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jwt.exceptions import PyJWTError
-from jwt import PyJWKClient
+from fastapi import HTTPException, Request, status
 
 
-GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
-GOOGLE_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
-MAX_ID_TOKEN_LENGTH = 16_384
-
-_bearer_scheme = HTTPBearer(auto_error=False)
-_jwks_client = PyJWKClient(GOOGLE_JWKS_URL, timeout=5)
+PLATFORM_SESSION_COOKIE = "remedage_platform_session"
+SERVICE_CODE = "meddocs"
 
 
 @dataclass(frozen=True)
 class AuthenticatedUser:
-    """Verified Google identity used to scope My Templates and My Workflows requests."""
+    """Verified user, hospital, and service grant returned by platform introspection."""
 
     subject: str
+    hospital_id: UUID
+    service_role: str
+    global_role: str
+    can_write: bool
 
 
-def _verify_google_id_token(token: str, client_id: str) -> dict:
-    """Check Google signature and claims for the identity and private-library API routes."""
-    signing_key = _jwks_client.get_signing_key_from_jwt(token)
-    return jwt.decode(
-        token,
-        signing_key.key,
-        algorithms=["RS256"],
-        audience=client_id,
-        issuer=list(GOOGLE_ISSUERS),
-        options={"require": ["exp", "iat", "sub"]},
-    )
-
-
-async def require_authenticated_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
-) -> AuthenticatedUser:
-    """Authorize /api/auth/me and private template/workflow routes from a verified bearer token."""
-
-    if credentials is None or credentials.scheme.lower() != "bearer":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Sign in with Google to access private templates.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    client_id = os.getenv("GOOGLE_CLIENT_ID")
-    if not client_id:
+def _introspect(raw_session: str, action: str, csrf_token: str | None) -> dict:
+    platform_url = os.getenv("PLATFORM_API_URL", "").strip().rstrip("/")
+    service_key = os.getenv("PLATFORM_SERVICE_KEY", "").strip()
+    if not platform_url or not service_key:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Google sign-in is not configured on the backend.",
+            detail="Platform authentication is not configured for MedDocs.",
         )
-
-    token = credentials.credentials
-    if not token or len(token) > MAX_ID_TOKEN_LENGTH:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid sign-in token.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
+    body = json.dumps({
+        "service_code": SERVICE_CODE,
+        "session_token": raw_session,
+        "action": action,
+        "csrf_token": csrf_token,
+    }).encode("utf-8")
+    request = URLRequest(
+        f"{platform_url}/internal/session/introspect",
+        data=body,
+        headers={
+            "Authorization": f"Bearer {service_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
     try:
-        claims = await asyncio.to_thread(_verify_google_id_token, token, client_id)
-    except (PyJWTError, URLError, TimeoutError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Sign-in token is invalid or expired.",
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from exc
+        with urlopen(request, timeout=5) as response:
+            return json.loads(response.read())
+    except HTTPError as error:
+        if error.code in (401, 403):
+            raise HTTPException(status_code=error.code, detail="Portal session or MedDocs access is not valid.") from error
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Platform access check failed.") from error
+    except (URLError, TimeoutError, json.JSONDecodeError) as error:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Platform access check is unavailable.") from error
 
-    subject = claims.get("sub")
-    if not isinstance(subject, str) or not subject:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Sign-in token has no valid user identity.",
-            headers={"WWW-Authenticate": "Bearer"},
+
+async def require_authenticated_user(request: Request) -> AuthenticatedUser:
+    """Require a valid central session, hospital grant, role, and write CSRF token."""
+
+    raw_session = request.cookies.get(PLATFORM_SESSION_COOKIE)
+    if not raw_session:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign in through the project portal.")
+    action = "write" if request.method.upper() not in {"GET", "HEAD", "OPTIONS"} else "read"
+    try:
+        result = await asyncio.to_thread(
+            _introspect,
+            raw_session,
+            action,
+            request.headers.get("X-Platform-CSRF"),
         )
-
-    return AuthenticatedUser(subject=subject)
+        hospital_id = UUID(result["hospital_id"])
+        subject = str(UUID(result["user_id"]))
+    except (KeyError, ValueError, TypeError) as error:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Platform returned an invalid access record.") from error
+    return AuthenticatedUser(
+        subject=subject,
+        hospital_id=hospital_id,
+        service_role=result["service_role"],
+        global_role=result["global_role"],
+        can_write=bool(result["can_write"]),
+    )

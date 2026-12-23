@@ -72,11 +72,11 @@ async def list_my_templates(
         SELECT id, slug, title, category, description, sections, tags,
                based_on_template_id, based_on_version, version, created_at, updated_at
         FROM {CUSTOMIZED_TEMPLATES_TABLE}
-        WHERE owner_id = $1
+        WHERE hospital_id = $1
         ORDER BY updated_at DESC
         LIMIT 100
         """,
-        current_user.subject,
+        current_user.hospital_id,
     )
     return [_public_template(record) for record in records]
 
@@ -116,6 +116,7 @@ async def save_my_template(
         template.tags,
         UUID(str(template.based_on_template_id)),
         system_template["version"],
+        current_user.hospital_id,
         current_user.subject,
         1,
         TemplateVisibility.PRIVATE.value,
@@ -129,10 +130,10 @@ async def save_my_template(
             f"""
             INSERT INTO {CUSTOMIZED_TEMPLATES_TABLE} (
                 id, slug, title, category, description, sections, tags,
-                based_on_template_id, based_on_version, owner_id, version,
+                based_on_template_id, based_on_version, hospital_id, owner_id, version,
                 visibility, status, created_at, updated_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
             """,
             *values,
         )

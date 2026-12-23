@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { Link } from "react-router"
+import { API_BASE_URL, platformFetch } from "../../api-base"
 import { useAuth } from "../auth-context"
 
 type SavedTemplate = {
@@ -22,8 +23,6 @@ type TemplateListState = { token: string; requestId: number } & (
   | { status: "ready"; items: SavedTemplate[]; sourceTemplates: Map<string, SystemTemplate> }
 )
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "")
-
 /** My Templates page: fetches the signed-in user's saved structures and links them to their source templates. */
 export function MyTemplates() {
   const { idToken, setIdToken } = useAuth()
@@ -40,11 +39,11 @@ export function MyTemplates() {
     async function loadTemplates() {
       try {
         const [privateResponse, catalogResponse] = await Promise.all([
-          fetch(`${API_BASE_URL}/api/me/templates`, {
+          platformFetch(`${API_BASE_URL}/api/me/templates`, {
             headers: { Authorization: `Bearer ${token}` },
             signal: controller.signal,
           }),
-          fetch(`${API_BASE_URL}/api/templates`, { signal: controller.signal }),
+          platformFetch(`${API_BASE_URL}/api/templates`, { signal: controller.signal }),
         ])
 
         if (privateResponse.status === 401) {

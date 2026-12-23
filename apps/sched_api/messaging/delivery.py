@@ -38,7 +38,7 @@ def process_due_messages(db: Session, now: datetime | None = None, limit: int = 
     for delivery in deliveries:
         event = db.get(ScheduledEvent, delivery.event_id) if delivery.event_id else None
         patient = db.get(Patient, delivery.patient_id)
-        preference = db.get(ReminderPreference, delivery.owner_id)
+        preference = db.get(ReminderPreference, delivery.hospital_id)
         patient_is_assigned = bool(event and any(member.id == delivery.patient_id for member in event.patients))
         if (
             event is None

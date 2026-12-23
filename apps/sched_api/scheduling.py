@@ -60,12 +60,12 @@ def local_day_boundary(day: date, time_zone: str) -> datetime:
 
 def validate_event_relations(
     db: Session,
-    owner_id: UUID,
+    hospital_id: UUID,
     payload: EventWrite,
 ) -> tuple[list[Patient], ScheduleCategory | None]:
     patients = list(db.scalars(
         select(Patient).where(
-            Patient.owner_id == owner_id,
+            Patient.hospital_id == hospital_id,
             Patient.id.in_(payload.patient_ids),
         )
     ).all())
@@ -73,7 +73,7 @@ def validate_event_relations(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='One or more selected patients were not found.')
 
     category = db.get(ScheduleCategory, payload.category_id) if payload.category_id is not None else None
-    if payload.category_id is not None and (category is None or category.owner_id != owner_id):
+    if payload.category_id is not None and (category is None or category.hospital_id != hospital_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Schedule category was not found.')
     return patients, category
 

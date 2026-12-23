@@ -8,18 +8,23 @@ A React and TypeScript interface for coordinating patient visits, procedures, an
 - Patient assignment and patient-specific schedule filters
 - Color-coded categories and reusable event templates
 - IANA time-zone display with explicit daylight-saving handling
-- Sign-in through an HttpOnly backend session; no public registration
+- Sign-in through the project portal's HttpOnly session; no local registration
+- Idempotent patient-reference sync from PtManage
 
 ## Run locally
 
-Start PostgreSQL and the API using the instructions in `backend/README.md`, then run the frontend from this directory:
+For the full monorepo, run `node scripts/dev.mjs` from the repository root. It
+finds open loopback ports, starts the API and frontend, and prints the selected
+URLs. To run only this frontend, use:
 
 ```bash
 npm ci
 npm run dev
 ```
 
-The API base defaults to `http://localhost:8002`. To use another API origin, set `VITE_API_BASE_URL` and add the exact frontend origin to the backend's `FRONTEND_ORIGINS`. Frontend environment variables are public configuration only; never put credentials or secrets in `VITE_*` variables.
+When running the frontend by itself, set `VITE_API_BASE_URL` to the API URL.
+Frontend environment variables are public configuration only; never put
+credentials or secrets in `VITE_*` variables.
 
 Use synthetic or anonymized patient data in local development and tests.
 

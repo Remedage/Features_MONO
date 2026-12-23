@@ -1,9 +1,9 @@
 import { BrowserRouter, Link, Navigate, Route, Routes, useNavigate } from "react-router"
+import { useEffect } from "react"
 import type { ReactNode } from "react"
 import { useState } from "react"
 import { AuthProvider, useAuth } from "@/components/AuthContext"
 import { DASH } from "@/components/Dash/Dash"
-import { AuthPage } from "@/components/pages/AuthPage"
 import { Patients } from "@/components/pages/Patients"
 import { PatientRecord } from "@/components/pages/PatientRecord"
 
@@ -13,6 +13,15 @@ function RequireAuth({ children }: { children: ReactNode }) {
   if (loading) return <div className="py-20 text-center text-sm text-slate-500" role="status">Loading workspace...</div>
   if (!user) return <Navigate to="/login" replace />
   return children
+}
+
+function PortalLoginRedirect() {
+  useEffect(() => {
+    const platformApi = import.meta.env.VITE_PLATFORM_API_URL ?? "http://127.0.0.1:8003"
+    const returnTo = `${window.location.origin}/`
+    window.location.replace(`${platformApi}/auth/login?return_to=${encodeURIComponent(returnTo)}`)
+  }, [])
+  return <p className="py-20 text-center text-sm text-slate-500">Opening the project portal…</p>
 }
 
 /** Defines the shared navigation, sign-out action, and route-to-page mapping. */
@@ -49,7 +58,7 @@ function AppRoutes() {
     <main className="mx-auto min-h-[calc(100vh-73px)] max-w-7xl px-4 py-8 sm:px-8 sm:py-10">
       {signOutError && <p role="alert" className="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{signOutError}</p>}
       <Routes>
-        <Route path="/login" element={<AuthPage />} />
+        <Route path="/login" element={<PortalLoginRedirect />} />
         <Route path="/" element={<RequireAuth><DASH /></RequireAuth>} />
         <Route path="/patients" element={<RequireAuth><Patients /></RequireAuth>} />
         <Route path="/patients/:patientId" element={<RequireAuth><PatientRecord /></RequireAuth>} />

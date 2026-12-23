@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { Activity, ArrowRight, CalendarDays, CheckCircle2, ClipboardList, Users, UserRoundSearch } from "lucide-react"
 import { Link } from "react-router"
 import { api, type Patient } from "@/api"
+import { useAuth } from "@/components/AuthContext"
 
 const capabilityCards = [
   {
@@ -35,6 +36,7 @@ const capabilityCards = [
 
 /** Shows workspace totals, available features, and shortcuts into client records. */
 export function DASH() {
+  const { user } = useAuth()
   const [clients, setClients] = useState<Patient[] | null>(null)
   const [error, setError] = useState("")
 
@@ -68,9 +70,9 @@ export function DASH() {
           <h1 className="text-3xl font-semibold tracking-tight text-slate-950 sm:text-4xl">Workspace overview</h1>
           <p className="mt-2 max-w-2xl text-slate-600">Manage patient care and see what’s available now and what’s planned next.</p>
         </div>
-        <Link to="/patients?create=true" className="dashboard-primary-action inline-flex items-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold">
+        {user?.can_write && <Link to="/patients?create=true" className="dashboard-primary-action inline-flex items-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold">
           Create Patient <ArrowRight aria-hidden="true" size={17} />
-        </Link>
+        </Link>}
         <Link to="/patients" className="dashboard-primary-action inline-flex items-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold">
           Manage patients <ArrowRight aria-hidden="true" size={17} />
         </Link>

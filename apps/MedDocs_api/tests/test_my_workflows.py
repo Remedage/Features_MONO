@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -13,6 +13,9 @@ from auth import AuthenticatedUser
 from db import WORKFLOWS_TABLE
 from routes.my_workflows import get_my_workflow, list_my_workflows, save_my_workflow
 from schema import WorkflowCreate
+
+
+TEST_HOSPITAL_ID = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 
 
 class MyWorkflowTests(unittest.IsolatedAsyncioTestCase):
@@ -25,7 +28,13 @@ class MyWorkflowTests(unittest.IsolatedAsyncioTestCase):
             fetchrow=AsyncMock(return_value={"id": uuid4()}),
             execute=AsyncMock(),
         )
-        self.user = AuthenticatedUser(subject="verified-user")
+        self.user = AuthenticatedUser(
+            subject="verified-user",
+            hospital_id=TEST_HOSPITAL_ID,
+            service_role="doctor_nurse",
+            global_role="user",
+            can_write=True,
+        )
         self.payload = WorkflowCreate.model_validate({
             "title": "Admission flow",
             "steps": [
@@ -40,8 +49,9 @@ class MyWorkflowTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(self.database.fetchrow.await_count, 2)
         self.database.execute.assert_awaited_once()
-        query, record_id, owner, title, description, steps, created, updated = self.database.execute.await_args.args
+        query, record_id, hospital_id, owner, title, description, steps, created, updated = self.database.execute.await_args.args
         self.assertIn(f"INSERT INTO {WORKFLOWS_TABLE}", query)
+        self.assertEqual(hospital_id, TEST_HOSPITAL_ID)
         self.assertEqual(owner, "verified-user")
         self.assertEqual(title, "Admission flow")
         self.assertEqual([step["template_id"] for step in steps], ["admission", str(self.private_id)])
@@ -50,7 +60,7 @@ class MyWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved.title, "Admission flow")
         self.assertFalse(hasattr(saved, "owner_id"))
 
-    async def test_save_rejects_private_template_not_owned_by_caller(self):
+    async def test_save_rejects_private_template_from_another_hospital(self):
         payload = WorkflowCreate.model_validate({
             "title": "Invalid flow",
             "steps": [
@@ -78,13 +88,14 @@ class MyWorkflowTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValidationError):
             WorkflowCreate.model_validate(payload)
 
-    async def test_fetch_and_list_are_owner_scoped(self):
+    async def test_fetch_and_list_are_hospital_scoped(self):
         record = {
             "id": self.workflow_id,
-            "owner_id": "verified-user",
+            "hospital_id": TEST_HOSPITAL_ID,
             "title": "Admission flow",
             "description": "",
             "steps": self.payload.model_dump(mode="json")["steps"],
+            "version": 1,
             "created_at": self.now,
             "updated_at": self.now,
         }
@@ -95,13 +106,13 @@ class MyWorkflowTests(unittest.IsolatedAsyncioTestCase):
             result = await get_my_workflow(str(self.workflow_id), self.user)
             listed = await list_my_workflows(self.user)
 
-        fetch_query, requested_id, requested_owner = self.database.fetchrow.await_args.args
-        self.assertIn("WHERE id = $1 AND owner_id = $2", fetch_query)
+        fetch_query, requested_id, requested_hospital_id = self.database.fetchrow.await_args.args
+        self.assertIn("WHERE id = $1 AND hospital_id = $2", fetch_query)
         self.assertEqual(requested_id, self.workflow_id)
-        self.assertEqual(requested_owner, "verified-user")
-        list_query, list_owner = self.database.fetch.await_args.args
-        self.assertIn("WHERE owner_id = $1", list_query)
-        self.assertEqual(list_owner, "verified-user")
+        self.assertEqual(requested_hospital_id, TEST_HOSPITAL_ID)
+        list_query, list_hospital_id = self.database.fetch.await_args.args
+        self.assertIn("WHERE hospital_id = $1", list_query)
+        self.assertEqual(list_hospital_id, TEST_HOSPITAL_ID)
         self.assertEqual(result.title, "Admission flow")
         self.assertEqual([workflow.title for workflow in listed], ["Admission flow"])
 

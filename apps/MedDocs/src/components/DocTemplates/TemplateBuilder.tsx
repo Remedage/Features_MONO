@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { Link, useParams } from "react-router"
+import { API_BASE_URL, platformFetch } from "../../api-base"
 import { useAuth } from "../auth-context"
 import { templates } from "./TempMark"
 
@@ -51,8 +52,6 @@ type DraftSection = {
   name: string
   fields: DraftField[]
 }
-
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "")
 
 /** Converts a saved structure into the blank editor state used by the template designer. */
 function makeDraftSections(savedTemplate: SavedTemplate): DraftSection[] {
@@ -211,7 +210,7 @@ export function TemplateBuilder() {
     if (!templateId) return
     const controller = new AbortController()
     sourceOverride.current = false
-    fetch(`${API_BASE_URL}/api/templates/${encodeURIComponent(templateId)}`, { signal: controller.signal })
+    platformFetch(`${API_BASE_URL}/api/templates/${encodeURIComponent(templateId)}`, { signal: controller.signal })
       .then((response) => {
         if (!response.ok) throw new Error("Source template unavailable")
         return response.json() as Promise<{ id: string; category: string; description: string }>
@@ -234,14 +233,14 @@ export function TemplateBuilder() {
     if (!idToken) return
 
     const controller = new AbortController()
-    fetch(`${API_BASE_URL}/api/me/templates`, {
+    platformFetch(`${API_BASE_URL}/api/me/templates`, {
       headers: { Authorization: `Bearer ${idToken}` },
       signal: controller.signal,
     })
       .then(async (response) => {
         if (response.status === 401) {
           setIdToken(null)
-          setAuthError("Your Google sign-in expired. Sign in again to access private templates.")
+          setAuthError("Your portal session or hospital access is no longer active. Sign in through the project portal.")
           throw new Error("Sign-in expired")
         }
         if (!response.ok) throw new Error("Saved templates unavailable")
@@ -416,7 +415,7 @@ export function TemplateBuilder() {
     }
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/me/templates`, {
+      const response = await platformFetch(`${API_BASE_URL}/api/me/templates`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${idToken}`,

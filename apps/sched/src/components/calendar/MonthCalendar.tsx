@@ -41,7 +41,7 @@ export function MonthCalendar({ dates, selectedDate, todayKey, eventsByDate, cat
               <span className="month-day-events">
                 {dayEvents.slice(0, 2).map(({ event, time }) => {
                   const category = event.categoryId ? categoryById.get(event.categoryId) ?? event.category : event.category
-                  const categoryColor = category?.color ?? '#87938a'
+                  const categoryColor = category?.color ?? '#8b9994'
                   const kindLabel = event.kind === 'appointment'
                     ? 'Visit'
                     : event.kind === 'procedure'

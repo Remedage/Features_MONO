@@ -51,7 +51,25 @@ services:
       timeout: 5s
       retries: 12
 
+  platform-db:
+    image: postgres:19-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: platform
+      POSTGRES_USER: platform_app
+      POSTGRES_PASSWORD: ${PLATFORM_DB_PASSWORD:?Set PLATFORM_DB_PASSWORD in infra/ui-kitt/.env}
+    ports:
+      - "127.0.0.1:${PLATFORM_DB_PORT:-5434}:5432"
+    volumes:
+      - platform-db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U platform_app -d platform"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
 volumes:
   meddocs-db-data:
   ptmanage-db-data:
   scheduler-db-data:
+  platform-db-data:

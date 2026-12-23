@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 
@@ -12,6 +12,19 @@ from auth import AuthenticatedUser
 from db import CUSTOMIZED_TEMPLATES_TABLE
 from routes.my_templates import list_my_templates, save_my_template
 from schema import CustomizedTemplateCreate
+
+
+TEST_HOSPITAL_ID = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+
+
+def platform_user(subject: str = "platform-user") -> AuthenticatedUser:
+    return AuthenticatedUser(
+        subject=subject,
+        hospital_id=TEST_HOSPITAL_ID,
+        service_role="doctor_nurse",
+        global_role="user",
+        can_write=True,
+    )
 
 
 class CustomizedTemplatePersistenceTests(unittest.IsolatedAsyncioTestCase):
@@ -40,8 +53,8 @@ class CustomizedTemplatePersistenceTests(unittest.IsolatedAsyncioTestCase):
             }],
         })
 
-    async def test_save_uses_verified_owner_and_persists_only_field_definitions(self):
-        user = AuthenticatedUser(subject="google-subject-123")
+    async def test_save_uses_hospital_and_creator_and_persists_only_field_definitions(self):
+        user = platform_user()
         with patch("routes.my_templates.get_database", return_value=self.database):
             saved = await save_my_template(self.payload, user)
 
@@ -50,8 +63,9 @@ class CustomizedTemplatePersistenceTests(unittest.IsolatedAsyncioTestCase):
         inserted = self.database.execute.await_args.args
         self.assertIn(f"INSERT INTO {CUSTOMIZED_TEMPLATES_TABLE}", inserted[0])
         self.assertRegex(inserted[2], r"^private-admission-[0-9a-f]{8}$")
-        self.assertEqual(inserted[10], "google-subject-123")
-        self.assertEqual(inserted[9], 3)
+        self.assertEqual(inserted[10], TEST_HOSPITAL_ID)
+        self.assertEqual(inserted[11], "platform-user")
+        self.assertEqual(inserted[12], 1)
         self.assertNotIn("value", inserted[6][0]["fields"][0])
         self.assertEqual(saved.title, "Private Admission")
         self.assertFalse(hasattr(saved, "owner_id"))
@@ -76,7 +90,7 @@ class CustomizedTemplatePersistenceTests(unittest.IsolatedAsyncioTestCase):
         })
         template = CustomizedTemplateCreate.model_validate(payload)
         with patch("routes.my_templates.get_database", return_value=self.database):
-            await save_my_template(template, AuthenticatedUser(subject="google-subject-123"))
+            await save_my_template(template, platform_user())
 
         stored_field = self.database.execute.await_args.args[6][0]["fields"][0]
         self.assertEqual(stored_field["row_labels"], ["Temperature", ""])
@@ -94,16 +108,16 @@ class CustomizedTemplatePersistenceTests(unittest.IsolatedAsyncioTestCase):
         template = CustomizedTemplateCreate.model_validate(payload)
 
         with patch("routes.my_templates.get_database", return_value=self.database):
-            await save_my_template(template, AuthenticatedUser(subject="google-subject-123"))
+            await save_my_template(template, platform_user())
 
         saved_fields = self.database.execute.await_args.args[6][0]["fields"]
         self.assertEqual([field["type"] for field in saved_fields], ["date", "time"])
 
-    async def test_list_query_is_scoped_to_verified_owner(self):
+    async def test_list_query_is_scoped_to_hospital(self):
         now = datetime.now(timezone.utc)
         self.database.fetch.return_value = [{
             "id": uuid4(),
-            "owner_id": "google-subject-123",
+            "hospital_id": TEST_HOSPITAL_ID,
             "slug": "private-admission",
             "title": "Private Admission",
             "category": "Patient intake",
@@ -117,12 +131,12 @@ class CustomizedTemplatePersistenceTests(unittest.IsolatedAsyncioTestCase):
             "updated_at": now,
         }]
         with patch("routes.my_templates.get_database", return_value=self.database):
-            templates = await list_my_templates(AuthenticatedUser(subject="google-subject-123"))
+            templates = await list_my_templates(platform_user())
 
-        query, owner = self.database.fetch.await_args.args
+        query, hospital_id = self.database.fetch.await_args.args
         self.assertIn(f"FROM {CUSTOMIZED_TEMPLATES_TABLE}", query)
-        self.assertIn("WHERE owner_id = $1", query)
-        self.assertEqual(owner, "google-subject-123")
+        self.assertIn("WHERE hospital_id = $1", query)
+        self.assertEqual(hospital_id, TEST_HOSPITAL_ID)
         self.assertEqual([template.title for template in templates], ["Private Admission"])
 
 

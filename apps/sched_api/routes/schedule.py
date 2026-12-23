@@ -3,7 +3,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
@@ -67,7 +67,7 @@ def _event_query():
 
 def _check_patient_overlap(
     db: Session,
-    owner_id: UUID,
+    hospital_id: UUID,
     payload: EventWrite,
     starts_at: datetime,
     ends_at: datetime,
@@ -77,7 +77,7 @@ def _check_patient_overlap(
         select(ScheduledEvent.title)
         .join(event_patients, event_patients.c.event_id == ScheduledEvent.id)
         .where(
-            ScheduledEvent.owner_id == owner_id,
+            ScheduledEvent.hospital_id == hospital_id,
             ScheduledEvent.starts_at < ends_at,
             ScheduledEvent.ends_at > starts_at,
             event_patients.c.patient_id.in_(payload.patient_ids),
@@ -120,14 +120,20 @@ def _apply_event(
 def list_categories(identity: CurrentIdentity, db: db_dependency) -> list[ScheduleCategory]:
     return list(db.scalars(
         select(ScheduleCategory)
-        .where(ScheduleCategory.owner_id == identity.owner_id)
+        .where(ScheduleCategory.hospital_id == identity.hospital_id)
         .order_by(ScheduleCategory.name)
     ).all())
 
 
 @router.post('/categories', response_model=CategoryRead, status_code=status.HTTP_201_CREATED)
 def create_category(payload: CategoryCreate, identity: CurrentIdentity, db: db_dependency) -> ScheduleCategory:
-    category = ScheduleCategory(owner_id=identity.owner_id, name=payload.name, color=payload.color.lower())
+    duplicate = db.scalar(select(ScheduleCategory.id).where(
+        ScheduleCategory.hospital_id == identity.hospital_id,
+        func.lower(ScheduleCategory.name) == payload.name.casefold(),
+    ))
+    if duplicate is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='A category with that name already exists.')
+    category = ScheduleCategory(hospital_id=identity.hospital_id, name=payload.name, color=payload.color.lower())
     db.add(category)
     try:
         db.commit()
@@ -142,17 +148,23 @@ def create_category(payload: CategoryCreate, identity: CurrentIdentity, db: db_d
 def list_templates(identity: CurrentIdentity, db: db_dependency) -> list[ScheduleTemplate]:
     return list(db.scalars(
         select(ScheduleTemplate)
-        .where(ScheduleTemplate.owner_id == identity.owner_id)
+        .where(ScheduleTemplate.hospital_id == identity.hospital_id)
         .order_by(ScheduleTemplate.name)
     ).all())
 
 
 @router.post('/templates', response_model=TemplateRead, status_code=status.HTTP_201_CREATED)
 def create_template(payload: TemplateCreate, identity: CurrentIdentity, db: db_dependency) -> ScheduleTemplate:
+    duplicate = db.scalar(select(ScheduleTemplate.id).where(
+        ScheduleTemplate.hospital_id == identity.hospital_id,
+        func.lower(ScheduleTemplate.name) == payload.name.casefold(),
+    ))
+    if duplicate is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='A template with that name already exists.')
     category = db.get(ScheduleCategory, payload.category_id)
-    if category is None or category.owner_id != identity.owner_id:
+    if category is None or category.hospital_id != identity.hospital_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Schedule category was not found.')
-    template = ScheduleTemplate(owner_id=identity.owner_id, **payload.model_dump())
+    template = ScheduleTemplate(hospital_id=identity.hospital_id, **payload.model_dump())
     db.add(template)
     try:
         db.commit()
@@ -178,7 +190,7 @@ def list_events(
     events = db.scalars(
         _event_query()
         .where(
-            ScheduledEvent.owner_id == identity.owner_id,
+            ScheduledEvent.hospital_id == identity.hospital_id,
             ScheduledEvent.starts_at >= starts_at,
             ScheduledEvent.starts_at < ends_at,
         )
@@ -191,11 +203,11 @@ def list_events(
 def create_event(payload: EventWrite, identity: CurrentIdentity, db: db_dependency) -> EventRead:
     starts_at, fold = resolve_wall_time(payload.local_date, payload.local_time, payload.time_zone, payload.fold)
     ends_at = starts_at + timedelta(minutes=payload.duration_minutes)
-    patients, category = validate_event_relations(db, identity.owner_id, payload)
+    patients, category = validate_event_relations(db, identity.hospital_id, payload)
     acquire_patient_schedule_locks(db, payload.patient_ids)
-    _check_patient_overlap(db, identity.owner_id, payload, starts_at, ends_at)
+    _check_patient_overlap(db, identity.hospital_id, payload, starts_at, ends_at)
 
-    event = ScheduledEvent(owner_id=identity.owner_id, created_by_id=identity.user.id)
+    event = ScheduledEvent(hospital_id=identity.hospital_id, created_by_id=identity.user_id)
     _apply_event(event, payload, patients, category, starts_at, fold)
     db.add(event)
     db.flush()
@@ -214,7 +226,7 @@ def update_event(event_id: UUID, payload: EventWrite, identity: CurrentIdentity,
     event = db.scalar(
         _event_query().where(
             ScheduledEvent.id == event_id,
-            ScheduledEvent.owner_id == identity.owner_id,
+            ScheduledEvent.hospital_id == identity.hospital_id,
         )
     )
     if event is None:
@@ -222,9 +234,9 @@ def update_event(event_id: UUID, payload: EventWrite, identity: CurrentIdentity,
 
     starts_at, fold = resolve_wall_time(payload.local_date, payload.local_time, payload.time_zone, payload.fold)
     ends_at = starts_at + timedelta(minutes=payload.duration_minutes)
-    patients, category = validate_event_relations(db, identity.owner_id, payload)
+    patients, category = validate_event_relations(db, identity.hospital_id, payload)
     acquire_patient_schedule_locks(db, [patient.id for patient in event.patients] + payload.patient_ids)
-    _check_patient_overlap(db, identity.owner_id, payload, starts_at, ends_at, exclude_id=event.id)
+    _check_patient_overlap(db, identity.hospital_id, payload, starts_at, ends_at, exclude_id=event.id)
 
     _apply_event(event, payload, patients, category, starts_at, fold)
     sync_event_reminders(db, event)
@@ -241,11 +253,11 @@ def update_event(event_id: UUID, payload: EventWrite, identity: CurrentIdentity,
 def delete_event(event_id: UUID, identity: CurrentIdentity, db: db_dependency) -> Response:
     event = db.scalar(select(ScheduledEvent).where(
         ScheduledEvent.id == event_id,
-        ScheduledEvent.owner_id == identity.owner_id,
+        ScheduledEvent.hospital_id == identity.hospital_id,
     ))
     if event is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Scheduled event was not found.')
-    cancel_event_reminders(db, event.id, identity.owner_id)
+    cancel_event_reminders(db, event.id, identity.hospital_id)
     db.delete(event)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

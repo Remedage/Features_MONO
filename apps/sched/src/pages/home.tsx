@@ -10,7 +10,6 @@ import {
   type ScheduleEvent,
   type ScheduleTemplate,
   type User,
-  type Workspace,
 } from '../api/client.ts'
 import {
   addDaysToDateKey,
@@ -35,7 +34,6 @@ import { MessageDrafts } from '../components/messages/MessageDrafts.tsx'
 import { MessageAutomationPanel } from '../components/messages/MessageAutomationPanel.tsx'
 import { EventEditorModal } from '../components/events/EventEditorModal.tsx'
 import { PatientImportDialog } from '../components/patients/PatientImportDialog.tsx'
-import { WorkspaceDialog } from '../components/workspaces/WorkspaceDialog.tsx'
 import { createBlankDraft, DEFAULT_TIME_ZONE, KINDS } from '../lib/schedule-ui.ts'
 import type { CalendarTab, EventPlacement, View } from '../types/scheduler.ts'
 import '../App.css'
@@ -47,9 +45,6 @@ function LoadingScreen({ message }: { message: string }) {
 function Home() {
   const navigate = useNavigate()
   const [user, setUser] = useState<User | null>(null)
-  const [workspaces, setWorkspaces] = useState<Workspace[]>([])
-  const [activeWorkspaceId, setActiveWorkspaceId] = useState('')
-  const [isWorkspaceDialogOpen, setIsWorkspaceDialogOpen] = useState(false)
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
   const [sessionReady, setSessionReady] = useState(false)
   const [sessionError, setSessionError] = useState('')
@@ -74,7 +69,7 @@ function Home() {
   const [templateNotice, setTemplateNotice] = useState('')
   const [showCategoryForm, setShowCategoryForm] = useState(false)
   const [newCategoryName, setNewCategoryName] = useState('')
-  const [newCategoryColor, setNewCategoryColor] = useState('#829b67')
+  const [newCategoryColor, setNewCategoryColor] = useState('#4aa99b')
   const [showPatientForm, setShowPatientForm] = useState(false)
   const [newPatientName, setNewPatientName] = useState('')
   const [patientError, setPatientError] = useState('')
@@ -97,9 +92,6 @@ function Home() {
       .then(async (currentUser) => {
         if (!active) return
         setUser(currentUser)
-        setActiveWorkspaceId(api.getActiveWorkspaceId())
-        const nextWorkspaces = await api.listWorkspaces()
-        if (active) setWorkspaces(nextWorkspaces)
       })
       .catch((error: unknown) => {
         if (!active) return
@@ -111,7 +103,7 @@ function Home() {
   }, [sessionAttempt])
 
   useEffect(() => {
-    if (!user || !activeWorkspaceId) return
+    if (!user) return
     let active = true
     const isWeekCalendar = view !== 'month' || isWeekViewVisible
     const rangeStart = isWeekCalendar ? weekDays[0] : monthDateKeys[0]
@@ -146,7 +138,7 @@ function Home() {
     })
 
     return () => { active = false }
-  }, [activeWorkspaceId, selectedDate, timeZone, todayKey, user, view, weekDays, monthDateKeys, isWeekViewVisible])
+  }, [selectedDate, timeZone, todayKey, user, view, weekDays, monthDateKeys, isWeekViewVisible])
 
   const placements = useMemo<EventPlacement[]>(() => events.map((event) => {
     const display = eventTimeInZone(event, timeZone)
@@ -280,7 +272,7 @@ function Home() {
         durationMinutes: draft.durationMinutes,
       })
       setTemplates((current) => [...current, template])
-      setTemplateNotice('Template saved to your protected workspace.')
+      setTemplateNotice('Template saved to your hospital schedule.')
       setFormError('')
     } catch (error) {
       setFormError(error instanceof Error ? error.message : 'Template could not be saved.')
@@ -384,25 +376,12 @@ function Home() {
 
   async function signOut() {
     try {
-      await api.logout()
+      const logoutUrl = await api.logout()
+      window.location.assign(logoutUrl)
     } catch {
       // Clear the local session state even if the API is temporarily unavailable.
-    } finally {
       setUser(null)
       navigate('/login', { replace: true })
-    }
-  }
-
-  async function changeWorkspace(workspaceId: string) {
-    if (!workspaceId || workspaceId === activeWorkspaceId) return
-    try {
-      await api.switchWorkspace(workspaceId)
-      setActiveWorkspaceId(workspaceId)
-      setCalendarPopup(null)
-      setIsWeekViewVisible(false)
-      setDataError('')
-    } catch (error) {
-      setDataError(error instanceof Error ? error.message : 'Workspace could not be opened.')
     }
   }
 
@@ -457,7 +436,7 @@ function Home() {
     return (
       <main className="auth-state">
         <span className="brand-mark" aria-hidden="true"><span /></span>
-        <h1>Scheduler API unavailable</h1>
+        <h1>{sessionError.includes('access is not assigned') || sessionError.includes('authorized hospital') ? 'Scheduler access needed' : 'Scheduler API unavailable'}</h1>
         <p>{sessionError}</p>
         <button className="primary-button" onClick={retrySession}>Try again</button>
       </main>
@@ -499,10 +478,7 @@ function Home() {
           onSearchChange={setSearch}
           timeZone={timeZone}
           onTimeZoneChange={setTimeZone}
-          workspaces={workspaces}
-          activeWorkspaceId={activeWorkspaceId}
-          onWorkspaceChange={changeWorkspace}
-          onManageWorkspace={() => setIsWorkspaceDialogOpen(true)}
+          hospitalName={user.hospitalName}
         />
         <section className="page-heading">
           <div>
@@ -513,7 +489,7 @@ function Home() {
           <button className="primary-button" disabled={selectedDate < todayKey} title={selectedDate < todayKey ? 'Past dates are read-only' : undefined} onClick={() => startCreate()}><span aria-hidden="true">＋</span> Schedule event</button>
         </section>
 
-        <div className="privacy-banner" role="note"><span className="privacy-icon" aria-hidden="true">⌑</span><span>Protected workspace · only its members can access these records.</span></div>
+        <div className="privacy-banner" role="note"><span className="privacy-icon" aria-hidden="true">⌑</span><span>Hospital schedule · access is managed through the project portal.</span></div>
         {patientImportNotice && (
           <div className="patient-import-notice" role="status">
             <span>Patient import complete: {patientImportNotice}</span>
@@ -650,13 +626,6 @@ function Home() {
         <PatientImportDialog
           onClose={() => setIsPatientImportOpen(false)}
           onImported={handlePatientImport}
-        />
-      )}
-      {isWorkspaceDialogOpen && workspaces.some((workspace) => workspace.id === activeWorkspaceId) && (
-        <WorkspaceDialog
-          workspace={workspaces.find((workspace) => workspace.id === activeWorkspaceId)!}
-          onClose={() => setIsWorkspaceDialogOpen(false)}
-          onWorkspaceRenamed={(updated) => setWorkspaces((current) => current.map((workspace) => workspace.id === updated.id ? updated : workspace))}
         />
       )}
     </div>

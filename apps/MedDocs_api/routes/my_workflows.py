@@ -18,6 +18,8 @@ from schema import (
     WorkflowTemplateType,
     utc_now,
 )
+from routes.my_templates import _public_template as _public_customized_template
+from routes.templates import _public_template as _public_system_template
 
 
 router = APIRouter(prefix="/api/me/workflows", tags=["my workflows"])
@@ -41,6 +43,7 @@ def _public_workflow(record: dict) -> WorkflowPublic:
         title=record["title"],
         description=record["description"],
         steps=record["steps"],
+        version=record["version"],
         created_at=record["created_at"],
         updated_at=record["updated_at"],
     )
@@ -55,15 +58,76 @@ async def list_my_workflows(
     database = _get_available_database()
     records = await database.fetch(
         f"""
-        SELECT id, title, description, steps, created_at, updated_at
+        SELECT id, title, description, steps, version, created_at, updated_at
         FROM {WORKFLOWS_TABLE}
-        WHERE owner_id = $1
+        WHERE hospital_id = $1
         ORDER BY updated_at DESC
         LIMIT 100
         """,
-        current_user.subject,
+        current_user.hospital_id,
     )
     return [_public_workflow(record) for record in records]
+
+
+@router.get("/{workflow_id}/expanded")
+async def get_expanded_workflow(
+    workflow_id: str,
+    current_user: AuthenticatedUser = Depends(require_authenticated_user),
+) -> dict:
+    """Return the hospital workflow and its approved template definitions for PtManage."""
+    try:
+        record_id = UUID(workflow_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found.") from exc
+    database = _get_available_database()
+    record = await database.fetchrow(
+        f"""
+        SELECT id, title, description, steps, version, created_at, updated_at
+        FROM {WORKFLOWS_TABLE}
+        WHERE id = $1 AND hospital_id = $2
+        """,
+        record_id,
+        current_user.hospital_id,
+    )
+    if record is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found.")
+    templates = []
+    for step in record["steps"]:
+        if step["template_type"] == WorkflowTemplateType.SYSTEM.value:
+            template = await database.fetchrow(
+                f"""
+                SELECT id, slug, title, category, description, sections, tags, version
+                FROM {TEMPLATES_TABLE}
+                WHERE slug = $1 AND visibility = $2 AND status = $3
+                """,
+                step["template_id"],
+                TemplateVisibility.SYSTEM.value,
+                TemplateStatus.PUBLISHED.value,
+            )
+        else:
+            try:
+                template_id = UUID(step["template_id"])
+            except (ValueError, TypeError):
+                template_id = None
+            template = None if template_id is None else await database.fetchrow(
+                f"""
+                SELECT id, slug, title, category, description, sections, tags, version,
+                       based_on_template_id, based_on_version, created_at, updated_at
+                FROM {CUSTOMIZED_TEMPLATES_TABLE}
+                WHERE id = $1 AND hospital_id = $2 AND visibility = $3
+                """,
+                template_id,
+                current_user.hospital_id,
+                TemplateVisibility.PRIVATE.value,
+            )
+        if template is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="A workflow template is unavailable.")
+        templates.append(
+            _public_system_template(template)
+            if step["template_type"] == WorkflowTemplateType.SYSTEM.value
+            else _public_customized_template(template)
+        )
+    return {"workflow": _public_workflow(record), "templates": templates}
 
 
 @router.get("/{workflow_id}", response_model=WorkflowPublic)
@@ -81,12 +145,12 @@ async def get_my_workflow(
     database = _get_available_database()
     record = await database.fetchrow(
         f"""
-        SELECT id, title, description, steps, created_at, updated_at
+        SELECT id, title, description, steps, version, created_at, updated_at
         FROM {WORKFLOWS_TABLE}
-        WHERE id = $1 AND owner_id = $2
+        WHERE id = $1 AND hospital_id = $2
         """,
         record_id,
-        current_user.subject,
+        current_user.hospital_id,
     )
     if record is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found.")
@@ -124,10 +188,10 @@ async def save_my_workflow(
                     f"""
                     SELECT id
                     FROM {CUSTOMIZED_TEMPLATES_TABLE}
-                    WHERE id = $1 AND owner_id = $2 AND visibility = $3
+                    WHERE id = $1 AND hospital_id = $2 AND visibility = $3
                     """,
                     template_id,
-                    current_user.subject,
+                    current_user.hospital_id,
                     TemplateVisibility.PRIVATE.value,
                 )
         if source is None:
@@ -141,11 +205,12 @@ async def save_my_workflow(
     await database.execute(
         f"""
         INSERT INTO {WORKFLOWS_TABLE} (
-            id, owner_id, title, description, steps, created_at, updated_at
+            id, hospital_id, owner_id, title, description, steps, version, created_at, updated_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8)
         """,
         record_id,
+        current_user.hospital_id,
         current_user.subject,
         workflow.title,
         workflow.description,
@@ -158,6 +223,7 @@ async def save_my_workflow(
         title=workflow.title,
         description=workflow.description,
         steps=workflow.steps,
+        version=1,
         created_at=now,
         updated_at=now,
     )

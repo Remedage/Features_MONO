@@ -99,7 +99,7 @@ export function HourlyCalendar({
                 {HOURS.map((hour) => <div className="hour-slot" key={hour} />)}
                 {staggeredEvents.map(({ event, time, visualOffsetMinutes }) => {
                   const category = event.categoryId ? categoryById.get(event.categoryId) ?? event.category : event.category
-                  const categoryColor = category?.color ?? '#87938a'
+                  const categoryColor = category?.color ?? '#8b9994'
                   const top = minutesSinceMidnight(time) / 60 * hourHeight
                   const staggerOffset = visualOffsetMinutes / 60 * hourHeight
                   const boundedTop = Math.min(Math.max(top + staggerOffset, 0), dayHeight - 26)

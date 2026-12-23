@@ -243,6 +243,7 @@ class WorkflowPublic(WorkflowCreate):
     """Response model that deliberately omits the private owner identifier."""
 
     id: str
+    version: int = Field(ge=1)
     created_at: datetime
     updated_at: datetime
 

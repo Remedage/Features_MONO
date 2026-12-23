@@ -6,25 +6,7 @@ export type User = {
   id: string
   email: string
   isAdmin: boolean
-}
-
-export type Workspace = {
-  id: string
-  name: string
-  role: 'owner' | 'member'
-  ownerEmail: string
-}
-
-export type WorkspaceMember = {
-  id: string
-  email: string
-  role: 'owner' | 'member'
-}
-
-export type WorkspaceInvitation = {
-  email: string
-  token: string
-  expiresAt: string
+  hospitalName: string
 }
 
 export type Patient = {
@@ -33,6 +15,11 @@ export type Patient = {
   email: string | null
   emailConsent: boolean
   emailConsentAt: string | null
+}
+
+export type PatientImportEntry = {
+  externalId: string
+  displayName: string
 }
 
 export type ReminderSettings = {
@@ -52,11 +39,6 @@ export type MessageDelivery = {
   sentAt: string | null
   attempts: number
   timeZone: string | null
-}
-
-export type PatientImportEntry = {
-  externalId: string
-  displayName: string
 }
 
 export type PatientImportSummary = {
@@ -120,19 +102,19 @@ export class ApiError extends Error {
 }
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8002').replace(/\/$/, '')
+const PLATFORM_API_URL = (import.meta.env.VITE_PLATFORM_API_URL || 'http://127.0.0.1:8003').replace(/\/$/, '')
 let csrfToken = ''
-let activeWorkspaceId = ''
 
-export function googleAuthLoginUrl(redirectTo = '/') {
-  const query = new URLSearchParams({ redirect_to: redirectTo })
-  return `${API_BASE_URL}/api/auth/google/login?${query.toString()}`
+export function portalLoginUrl(returnTo = `${window.location.origin}/`) {
+  const query = new URLSearchParams({ return_to: returnTo })
+  return `${PLATFORM_API_URL}/auth/login?${query.toString()}`
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase()
   const headers = new Headers(init.headers)
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && csrfToken) headers.set('X-CSRF-Token', csrfToken)
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && csrfToken) headers.set('X-Platform-CSRF', csrfToken)
 
   let response: Response
   try {
@@ -153,11 +135,15 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return payload as T
 }
 
-type UserWire = { id: string; email: string; is_admin: boolean }
-type SessionWire = { user: UserWire; csrf_token: string; workspace_id: string }
-type WorkspaceWire = { id: string; name: string; role: Workspace['role']; owner_email: string }
-type WorkspaceMemberWire = { id: string; email: string; role: WorkspaceMember['role'] }
-type WorkspaceInvitationWire = { email: string; token: string; expires_at: string }
+type UserWire = { id: string; email: string; global_role: string }
+type PortalSessionWire = {
+  csrf_token: string
+  user: UserWire
+  active_hospital: {
+    name: string
+    services: { service_code: string; role_code: string; is_enabled: boolean }[]
+  } | null
+}
 type PatientWire = {
   id: string
   display_name: string
@@ -208,16 +194,13 @@ type EventWire = {
   category: CategoryWire | null
 }
 
-function parseUser(wire: UserWire): User {
-  return { id: wire.id, email: wire.email, isAdmin: wire.is_admin }
-}
-
-function parseWorkspace(wire: WorkspaceWire): Workspace {
-  return { id: wire.id, name: wire.name, role: wire.role, ownerEmail: wire.owner_email }
-}
-
-function parseWorkspaceMember(wire: WorkspaceMemberWire): WorkspaceMember {
-  return { id: wire.id, email: wire.email, role: wire.role }
+function parseUser(wire: UserWire, hospitalName: string, serviceRole?: string): User {
+  return {
+    id: wire.id,
+    email: wire.email,
+    isAdmin: wire.global_role === 'platform_superadmin' || serviceRole === 'admin',
+    hospitalName,
+  }
 }
 
 function parsePatient(wire: PatientWire): Patient {
@@ -313,92 +296,36 @@ function eventPayload(event: EventInput) {
 }
 
 export const api = {
-  async googleAuthConfig() {
-    const config = await request<{ client_id: string | null }>('/api/auth/google/config')
-    return { clientId: config.client_id }
-  },
-
-  async login(email: string, password: string) {
-    const session = await request<SessionWire>('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    })
+  async portalSession() {
+    const response = await fetch(`${PLATFORM_API_URL}/api/session`, { credentials: 'include' })
+    if (response.status === 401) throw new ApiError(401, 'Sign in through the project portal.')
+    if (!response.ok) throw new ApiError(response.status, 'The project portal is unavailable.')
+    const session = await response.json() as PortalSessionWire
     csrfToken = session.csrf_token
-    activeWorkspaceId = session.workspace_id
-    return parseUser(session.user)
+    if (!session.active_hospital) throw new ApiError(403, 'Choose an authorized hospital in the project portal.')
+    const grant = session.active_hospital.services.find((item) => item.service_code === 'scheduler' && item.is_enabled)
+    if (session.user.global_role !== 'platform_superadmin' && !grant) {
+      throw new ApiError(403, 'Scheduler access is not assigned to this hospital account.')
+    }
+    return parseUser(session.user, session.active_hospital.name, grant?.role_code)
   },
 
-  async session() {
-    const session = await request<SessionWire>('/api/auth/session')
-    csrfToken = session.csrf_token
-    activeWorkspaceId = session.workspace_id
-    return parseUser(session.user)
-  },
-
-  getActiveWorkspaceId() {
-    return activeWorkspaceId
-  },
-
-  async switchWorkspace(workspaceId: string) {
-    const session = await request<SessionWire>('/api/auth/workspace', {
-      method: 'PUT',
-      body: JSON.stringify({ workspace_id: workspaceId }),
-    })
-    csrfToken = session.csrf_token
-    activeWorkspaceId = session.workspace_id
-    return parseUser(session.user)
-  },
-
-  async listWorkspaces() {
-    return (await request<WorkspaceWire[]>('/api/workspaces')).map(parseWorkspace)
-  },
-
-  async renameWorkspace(name: string) {
-    return parseWorkspace(await request<WorkspaceWire>('/api/workspaces/current', {
-      method: 'PUT',
-      body: JSON.stringify({ name }),
-    }))
-  },
-
-  async listWorkspaceMembers() {
-    return (await request<WorkspaceMemberWire[]>('/api/workspaces/current/members')).map(parseWorkspaceMember)
-  },
-
-  removeWorkspaceMember(memberId: string) {
-    return request<void>(`/api/workspaces/current/members/${encodeURIComponent(memberId)}`, { method: 'DELETE' })
-  },
-
-  async createWorkspaceInvitation(email: string) {
-    const invite = await request<WorkspaceInvitationWire>('/api/workspaces/current/invitations', {
-      method: 'POST',
-      body: JSON.stringify({ email }),
-    })
-    return { email: invite.email, token: invite.token, expiresAt: invite.expires_at } satisfies WorkspaceInvitation
-  },
-
-  async acceptWorkspaceInvitation(token: string, password: string) {
-    const session = await request<SessionWire>('/api/workspace-invitations/accept', {
-      method: 'POST',
-      body: JSON.stringify({ token, password }),
-    })
-    csrfToken = session.csrf_token
-    activeWorkspaceId = session.workspace_id
-    return parseUser(session.user)
-  },
-
-  acceptExistingWorkspaceInvitation(token: string) {
-    return request<WorkspaceWire>('/api/workspace-invitations/accept-existing', {
-      method: 'POST',
-      body: JSON.stringify({ token }),
-    }).then(parseWorkspace)
+  session() {
+    return this.portalSession()
   },
 
   async logout() {
     try {
-      await request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' })
+      const response = await fetch(`${PLATFORM_API_URL}/api/auth/logout`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'X-Platform-CSRF': csrfToken },
+      })
+      if (!response.ok) throw new ApiError(response.status, 'Could not sign out through the project portal.')
+      const result = await response.json() as { logout_url: string }
+      return result.logout_url
     } finally {
       csrfToken = ''
-      activeWorkspaceId = ''
     }
   },
 
@@ -422,24 +349,9 @@ export const api = {
     return parsePatient(patient)
   },
 
-  async importPatients(sourceId: string, patients: PatientImportEntry[]) {
-    const result = await request<PatientImportWire>('/api/connectors/patients/import', {
+  async syncPtManagePatients() {
+    const result = await request<PatientImportWire>('/api/connectors/patients/sync', {
       method: 'POST',
-      body: JSON.stringify({
-        source_id: sourceId,
-        patients: patients.map((patient) => ({
-          external_id: patient.externalId,
-          display_name: patient.displayName,
-        })),
-      }),
-    })
-    return parsePatientImport(result)
-  },
-
-  async importFhirPatients(sourceId: string, bundle: Record<string, unknown>) {
-    const result = await request<PatientImportWire>('/api/connectors/patients/fhir', {
-      method: 'POST',
-      body: JSON.stringify({ source_id: sourceId, bundle }),
     })
     return parsePatientImport(result)
   },

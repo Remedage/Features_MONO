@@ -24,7 +24,7 @@ export function UpcomingList({ events, todayKey, timeZone, categoryById, onEditE
         const isPast = date < todayKey
         return (
           <button className={`upcoming-event ${isPast ? 'past-event' : ''}`} key={event.id} disabled={isPast} onClick={() => onEditEvent(event)}>
-            <span className="event-color" style={{ backgroundColor: category?.color ?? '#87938a' }} />
+            <span className="event-color" style={{ backgroundColor: category?.color ?? '#8b9994' }} />
             <span className="upcoming-date"><strong>{formatDateKey(date, { weekday: 'short' })}</strong><span>{formatDateKey(date, { month: 'short', day: 'numeric' })}</span></span>
             <span className="upcoming-copy"><strong>{event.title}</strong><span>{formatEventTime(event, timeZone)} · {event.kind ? KINDS[event.kind] : 'Event'} · {formatDuration(event.durationMinutes)}</span></span>
             <span className="upcoming-patients">{event.patients.map((patient, index) => <i key={patient.id} className={`avatar-tone-${index % 4}`} title={patient.displayName}>{initials(patient.displayName)}</i>)}</span>

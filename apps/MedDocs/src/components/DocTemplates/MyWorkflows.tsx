@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react"
 import { Link } from "react-router"
+import { API_BASE_URL, platformFetch } from "../../api-base"
 import { useAuth } from "../auth-context"
+import { WorkflowPreview } from "./WorkflowPreview"
 
 type WorkflowStep = {
   template_type: "system" | "private"
@@ -29,13 +31,12 @@ type WorkflowListState = { token: string; requestId: number } & (
     }
 )
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "")
-
 /** My Workflows page: lists owner-scoped workflows and resolves their template names for display. */
 export function MyWorkflows() {
   const { idToken, setIdToken } = useAuth()
   const [listState, setListState] = useState<WorkflowListState | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
+  const [previewWorkflowId, setPreviewWorkflowId] = useState<string | null>(null)
 
   useEffect(() => {
     if (!idToken) return
@@ -46,15 +47,15 @@ export function MyWorkflows() {
     async function loadWorkflows() {
       try {
         const [workflowResponse, privateTemplateResponse, systemTemplateResponse] = await Promise.all([
-          fetch(`${API_BASE_URL}/api/me/workflows`, {
+          platformFetch(`${API_BASE_URL}/api/me/workflows`, {
             headers: { Authorization: `Bearer ${token}` },
             signal: controller.signal,
           }),
-          fetch(`${API_BASE_URL}/api/me/templates`, {
+          platformFetch(`${API_BASE_URL}/api/me/templates`, {
             headers: { Authorization: `Bearer ${token}` },
             signal: controller.signal,
           }),
-          fetch(`${API_BASE_URL}/api/templates`, { signal: controller.signal }),
+          platformFetch(`${API_BASE_URL}/api/templates`, { signal: controller.signal }),
         ])
 
         if (workflowResponse.status === 401 || privateTemplateResponse.status === 401) {
@@ -148,7 +149,8 @@ export function MyWorkflows() {
                     })}
                   </ol>
                 </div>
-                <div className="mt-auto border-t pt-4">
+                <div className="mt-auto flex flex-wrap gap-2 border-t pt-4">
+                  <button type="button" onClick={() => setPreviewWorkflowId(workflow.id)} className="rounded-lg border px-4 py-2 text-sm font-semibold hover:bg-slate-50">Preview</button>
                   <Link
                     to={`/workflows/${encodeURIComponent(workflow.id)}/use`}
                     className="inline-flex rounded-lg bg-teal-800 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-900"
@@ -158,6 +160,9 @@ export function MyWorkflows() {
             </li>
           ))}
         </ul>
+      )}
+      {idToken && previewWorkflowId && (
+        <WorkflowPreview workflowId={previewWorkflowId} token={idToken} onClose={() => setPreviewWorkflowId(null)} />
       )}
     </section>
   )

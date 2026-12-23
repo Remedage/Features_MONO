@@ -1,0 +1,1039 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import ipaddress
+import json
+import secrets
+import urllib.parse
+import urllib.error
+import urllib.request
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Annotated, Literal
+from uuid import UUID
+
+import jwt
+from fastapi import FastAPI, Header, HTTPException, Request, Response, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+import db
+import settings
+
+SERVICE_CODES = frozenset({"meddocs", "ptmanage", "scheduler"})
+ROLE_CODES = frozenset({"doctor_nurse", "admin"})
+_jwks_client: jwt.PyJWKClient | None = None
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    await db.connect()
+    try:
+        yield
+    finally:
+        await db.close()
+
+
+app = FastAPI(
+    title="Remedage Platform API",
+    description="Central OIDC session, hospital membership, and service-access registry.",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+if settings.ALLOWED_ORIGINS:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.ALLOWED_ORIGINS,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "X-Platform-CSRF"],
+    )
+
+
+class HospitalCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    slug: str = Field(min_length=2, max_length=80, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    enabled_services: list[str] = Field(default_factory=lambda: sorted(SERVICE_CODES))
+
+
+class ActiveHospitalUpdate(BaseModel):
+    hospital_id: UUID
+
+
+class ServiceGrantUpdate(BaseModel):
+    hospital_id: UUID
+    user_id: UUID
+    service_code: str
+    role_code: str
+
+
+class PlatformUserInvite(BaseModel):
+    email: str = Field(min_length=5, max_length=320, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+    display_name: str = Field(min_length=2, max_length=160)
+
+
+class HospitalServiceUpdate(BaseModel):
+    is_enabled: bool
+
+
+class SessionIntrospection(BaseModel):
+    service_code: str
+    session_token: str = Field(min_length=32, max_length=512)
+    action: Literal["read", "write"] = "read"
+    hospital_id: UUID | None = None
+    csrf_token: str | None = None
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _b64url(value: bytes) -> str:
+    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+
+
+def _pkce_pair() -> tuple[str, str]:
+    verifier = _b64url(secrets.token_bytes(48))
+    challenge = _b64url(hashlib.sha256(verifier.encode("ascii")).digest())
+    return verifier, challenge
+
+
+def _form_post(url: str, fields: dict[str, str]) -> dict:
+    request = urllib.request.Request(
+        url,
+        data=urllib.parse.urlencode(fields).encode("utf-8"),
+        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=10) as response:
+        return json.loads(response.read())
+
+
+def _jwks() -> jwt.PyJWKClient:
+    global _jwks_client
+    if _jwks_client is None:
+        issuer, _, _ = settings.require_oidc_config()
+        _jwks_client = jwt.PyJWKClient(f"{issuer}.well-known/jwks.json", timeout=5)
+    return _jwks_client
+
+
+def _verify_id_token(raw_token: str, expected_nonce: str) -> dict:
+    issuer, client_id, _ = settings.require_oidc_config()
+    signing_key = _jwks().get_signing_key_from_jwt(raw_token)
+    claims = jwt.decode(
+        raw_token,
+        signing_key.key,
+        algorithms=["RS256"],
+        audience=client_id,
+        issuer=issuer,
+        options={"require": ["exp", "iat", "sub", "nonce"]},
+    )
+    if not secrets.compare_digest(str(claims.get("nonce", "")), expected_nonce):
+        raise ValueError("OIDC nonce did not match the login transaction.")
+    if not isinstance(claims.get("sub"), str) or not claims["sub"]:
+        raise ValueError("OIDC subject is missing.")
+    return claims
+
+
+def _session_cookie(response: Response, name: str, value: str, max_age: int, path: str = "/") -> None:
+    response.set_cookie(
+        key=name,
+        value=value,
+        max_age=max_age,
+        path=path,
+        secure=settings.SESSION_COOKIE_SECURE,
+        httponly=True,
+        samesite="lax",
+    )
+
+
+def _clear_cookie(response: Response, name: str, path: str = "/") -> None:
+    response.delete_cookie(
+        key=name,
+        path=path,
+        secure=settings.SESSION_COOKIE_SECURE,
+        httponly=True,
+        samesite="lax",
+    )
+
+
+async def _write_audit(
+    *,
+    actor_user_id: UUID,
+    action_code: str,
+    resource_type: str,
+    resource_id: UUID | None = None,
+    hospital_id: UUID | None = None,
+    details: dict | None = None,
+) -> None:
+    await db.pool().execute(
+        """
+        INSERT INTO platform_audit_events
+            (actor_user_id, hospital_id, action_code, resource_type, resource_id, details)
+        VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+        """,
+        actor_user_id,
+        hospital_id,
+        action_code,
+        resource_type,
+        resource_id,
+        json.dumps(details or {}),
+    )
+
+
+async def _get_session(raw_token: str | None, *, touch: bool = True) -> dict | None:
+    if not raw_token:
+        return None
+    statement = """
+        SELECT s.id AS session_id, s.user_id, s.csrf_token, s.active_hospital_id, s.expires_at,
+               u.email, u.email_verified, u.display_name, u.global_role, u.is_active
+        FROM platform_sessions AS s
+        JOIN platform_users AS u ON u.id = s.user_id
+        WHERE s.token_hash = $1
+          AND s.revoked_at IS NULL
+          AND s.expires_at > now()
+          AND s.idle_expires_at > now()
+          AND u.is_active = TRUE
+    """
+    if touch:
+        statement = """
+            UPDATE platform_sessions AS s
+            SET last_seen_at = now(),
+                idle_expires_at = LEAST(s.expires_at, now() + interval '30 minutes')
+            FROM platform_users AS u
+            WHERE s.token_hash = $1
+              AND s.user_id = u.id
+              AND s.revoked_at IS NULL
+              AND s.expires_at > now()
+              AND s.idle_expires_at > now()
+              AND u.is_active = TRUE
+            RETURNING s.id AS session_id, s.user_id, s.csrf_token, s.active_hospital_id, s.expires_at,
+                      u.email, u.email_verified, u.display_name, u.global_role, u.is_active
+        """
+    row = await db.pool().fetchrow(statement, db.token_hash(raw_token))
+    return dict(row) if row else None
+
+
+async def _require_session(request: Request) -> dict:
+    session = await _get_session(request.cookies.get(settings.SESSION_COOKIE_NAME))
+    if session is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign in through the project portal.")
+    return session
+
+
+def _require_csrf(session: dict, token: str | None) -> None:
+    if not token or not secrets.compare_digest(token, session["csrf_token"]):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="CSRF validation failed.")
+
+
+async def _require_superadmin(request: Request, csrf_token: str | None = None) -> dict:
+    session = await _require_session(request)
+    if session["global_role"] != "platform_superadmin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Platform superadmin access is required.")
+    if csrf_token is not None:
+        _require_csrf(session, csrf_token)
+    return session
+
+
+async def _session_hospitals(session: dict) -> list[dict]:
+    if session["global_role"] == "platform_superadmin":
+        rows = await db.pool().fetch(
+            "SELECT id, name, slug, is_active FROM hospitals WHERE is_active ORDER BY lower(name), id"
+        )
+    else:
+        rows = await db.pool().fetch(
+            """
+            SELECT h.id, h.name, h.slug, h.is_active
+            FROM hospitals AS h
+            JOIN hospital_memberships AS m ON m.hospital_id = h.id
+            WHERE m.user_id = $1 AND m.is_active AND h.is_active
+            ORDER BY lower(h.name), h.id
+            """,
+            session["user_id"],
+        )
+    hospitals: list[dict] = []
+    for row in rows:
+        grants = await db.pool().fetch(
+            """
+            SELECT g.service_code, g.role_code, g.is_enabled, hs.is_enabled AS hospital_service_enabled
+            FROM service_grants AS g
+            JOIN hospital_services AS hs
+              ON hs.hospital_id = g.hospital_id AND hs.service_code = g.service_code
+            WHERE g.user_id = $1 AND g.hospital_id = $2
+            ORDER BY g.service_code
+            """,
+            session["user_id"],
+            row["id"],
+        )
+        hospital = dict(row)
+        hospital["id"] = str(hospital["id"])
+        hospital["services"] = [
+            {
+                "service_code": grant["service_code"],
+                "role_code": grant["role_code"],
+                "is_enabled": grant["is_enabled"] and grant["hospital_service_enabled"],
+            }
+            for grant in grants
+            if grant["is_enabled"] and grant["hospital_service_enabled"]
+        ]
+        if session["global_role"] == "platform_superadmin":
+            hospital["services"] = [
+                {"service_code": code, "role_code": "platform_superadmin", "is_enabled": True}
+                for code in sorted(SERVICE_CODES)
+                if await db.pool().fetchval(
+                    "SELECT is_enabled FROM hospital_services WHERE hospital_id = $1 AND service_code = $2",
+                    row["id"],
+                    code,
+                )
+            ]
+        hospitals.append(hospital)
+    return hospitals
+
+
+async def _resolve_active_hospital(session: dict, requested_id: UUID | None = None) -> dict | None:
+    hospital_id = requested_id or session["active_hospital_id"]
+    if hospital_id is None:
+        if session["global_role"] == "platform_superadmin":
+            return None
+        rows = await db.pool().fetch(
+            """
+            SELECT h.id, h.name, h.slug
+            FROM hospitals AS h
+            JOIN hospital_memberships AS m ON m.hospital_id = h.id
+            WHERE m.user_id = $1 AND m.is_active AND h.is_active
+            ORDER BY h.created_at, h.id
+            """,
+            session["user_id"],
+        )
+        if len(rows) == 1:
+            hospital_id = rows[0]["id"]
+            await db.pool().execute(
+                "UPDATE platform_sessions SET active_hospital_id = $2 WHERE id = $1",
+                session["session_id"],
+                hospital_id,
+            )
+        else:
+            return None
+    row = await db.pool().fetchrow(
+        "SELECT id, name, slug, is_active FROM hospitals WHERE id = $1",
+        hospital_id,
+    )
+    if row is None or not row["is_active"]:
+        return None
+    if session["global_role"] != "platform_superadmin":
+        allowed = await db.pool().fetchval(
+            "SELECT EXISTS(SELECT 1 FROM hospital_memberships WHERE hospital_id = $1 AND user_id = $2 AND is_active)",
+            hospital_id,
+            session["user_id"],
+        )
+        if not allowed:
+            return None
+    return dict(row)
+
+
+@app.get("/health")
+async def health() -> dict[str, str]:
+    await db.pool().fetchval("SELECT 1")
+    return {"status": "ok"}
+
+
+def _request_is_loopback(request: Request) -> bool:
+    if request.client is None:
+        return False
+    try:
+        return ipaddress.ip_address(request.client.host.split("%", 1)[0]).is_loopback
+    except ValueError:
+        return False
+
+
+@app.post("/api/dev/local-session", include_in_schema=False)
+async def create_local_dev_session(request: Request) -> JSONResponse:
+    if (
+        settings.PLATFORM_ENV != "development"
+        or not settings.PLATFORM_DEV_AUTH_BYPASS
+        or not _request_is_loopback(request)
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found.")
+
+    pool = db.pool()
+    now = _utc_now()
+    raw_session = secrets.token_urlsafe(48)
+    csrf_token = secrets.token_urlsafe(32)
+    async with pool.acquire() as connection:
+        async with connection.transaction():
+            user = await connection.fetchrow(
+                """
+                INSERT INTO platform_users
+                    (oidc_issuer, oidc_subject, email, email_verified, display_name, global_role)
+                VALUES ('urn:remedage:local-development', 'local-superadmin', $1, TRUE, 'Local Development Admin', 'platform_superadmin')
+                ON CONFLICT (oidc_issuer, oidc_subject) DO UPDATE SET
+                    email = EXCLUDED.email,
+                    email_verified = TRUE,
+                    display_name = EXCLUDED.display_name,
+                    global_role = 'platform_superadmin',
+                    is_active = TRUE,
+                    updated_at = now()
+                RETURNING id
+                """,
+                settings.PLATFORM_DEV_AUTH_EMAIL,
+            )
+            await connection.execute(
+                "UPDATE platform_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
+                user["id"],
+            )
+            await connection.execute(
+                """
+                INSERT INTO platform_sessions
+                    (user_id, token_hash, csrf_token, created_at, last_seen_at, idle_expires_at, expires_at)
+                VALUES ($1, $2, $3, $4, $4, $5, $6)
+                """,
+                user["id"],
+                db.token_hash(raw_session),
+                csrf_token,
+                now,
+                now + timedelta(minutes=settings.SESSION_IDLE_MINUTES),
+                now + timedelta(hours=settings.SESSION_ABSOLUTE_HOURS),
+            )
+            await connection.execute(
+                """
+                INSERT INTO platform_audit_events (actor_user_id, action_code, resource_type, resource_id)
+                VALUES ($1, 'local_dev_session_created', 'platform_user', $1)
+                """,
+                user["id"],
+            )
+
+    response = JSONResponse({"active": True, "mode": "local-development"})
+    _session_cookie(
+        response,
+        settings.SESSION_COOKIE_NAME,
+        raw_session,
+        int(timedelta(hours=settings.SESSION_ABSOLUTE_HOURS).total_seconds()),
+    )
+    return response
+
+
+def _safe_return_to(candidate: str | None) -> str:
+    if not candidate:
+        return "/"
+    parsed = urllib.parse.urlsplit(candidate)
+    if not parsed.scheme and not parsed.netloc and candidate.startswith("/") and not candidate.startswith("//"):
+        return candidate
+    origin = f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
+    if origin in settings.ALLOWED_ORIGINS and parsed.scheme in {"http", "https"}:
+        return candidate
+    return "/"
+
+
+@app.get("/auth/login")
+async def login(request: Request) -> RedirectResponse:
+    issuer, client_id, redirect_uri = settings.require_oidc_config()
+    state = secrets.token_urlsafe(32)
+    nonce = secrets.token_urlsafe(32)
+    verifier, challenge = _pkce_pair()
+    return_to = _safe_return_to(request.query_params.get("return_to"))
+    expires_at = _utc_now() + timedelta(seconds=settings.SESSION_STATE_TTL_SECONDS)
+    await db.pool().execute(
+        """
+        INSERT INTO oidc_login_transactions (state_hash, nonce, code_verifier, return_to, redirect_uri, expires_at)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        """,
+        db.token_hash(state), nonce, verifier, return_to, redirect_uri, expires_at,
+    )
+    parameters = {
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "response_type": "code",
+        "scope": "openid profile email",
+        "state": state,
+        "nonce": nonce,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    }
+    response = RedirectResponse(f"{settings.auth0_origin()}/authorize?{urllib.parse.urlencode(parameters)}")
+    _session_cookie(response, settings.SESSION_STATE_COOKIE, state, settings.SESSION_STATE_TTL_SECONDS, "/auth")
+    return response
+
+
+@app.get("/auth/callback")
+async def oidc_callback(request: Request) -> RedirectResponse:
+    issuer, client_id, redirect_uri = settings.require_oidc_config()
+    state = request.query_params.get("state", "")
+    code = request.query_params.get("code", "")
+    state_cookie = request.cookies.get(settings.SESSION_STATE_COOKIE, "")
+    if not state or not code or not state_cookie or not secrets.compare_digest(state, state_cookie):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OIDC login could not be verified. Start again.")
+    row = await db.pool().fetchrow(
+        """
+        DELETE FROM oidc_login_transactions
+        WHERE state_hash = $1 AND expires_at > now() AND redirect_uri = $2
+        RETURNING nonce, code_verifier, return_to
+        """,
+        db.token_hash(state), redirect_uri,
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OIDC login expired. Start again.")
+    try:
+        token_response = await asyncio.to_thread(
+            _form_post,
+            f"{settings.auth0_origin()}/oauth/token",
+            {
+                "grant_type": "authorization_code",
+                "client_id": client_id,
+                "client_secret": settings.AUTH0_CLIENT_SECRET,
+                "code": code,
+                "redirect_uri": redirect_uri,
+                "code_verifier": row["code_verifier"],
+            },
+        )
+        claims = await asyncio.to_thread(_verify_id_token, token_response["id_token"], row["nonce"])
+    except (KeyError, jwt.PyJWTError, urllib.error.URLError, TimeoutError, ValueError) as error:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="OIDC sign-in failed. Start again.") from error
+
+    email = claims.get("email") if isinstance(claims.get("email"), str) else None
+    email_verified = claims.get("email_verified") is True
+    if not email or not email_verified:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Sign in with an Auth0 account that has a verified email address.")
+    name = claims.get("name") if isinstance(claims.get("name"), str) else email or "Platform user"
+    pool = db.pool()
+    async with pool.acquire() as connection:
+        async with connection.transaction():
+            existing_user = await connection.fetchrow(
+                "SELECT id, is_active FROM platform_users WHERE oidc_issuer = $1 AND oidc_subject = $2",
+                issuer,
+                claims["sub"],
+            )
+            has_admin = await connection.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM platform_users WHERE global_role = 'platform_superadmin')"
+            )
+            is_bootstrap_user = bool(
+                settings.BOOTSTRAP_EMAIL
+                and email_verified
+                and (email or "").casefold() == settings.BOOTSTRAP_EMAIL
+                and not has_admin
+            )
+            pending_invitation = None
+            if email and email_verified:
+                pending_invitation = await connection.fetchrow(
+                    """
+                    SELECT id FROM platform_invitations
+                    WHERE lower(email) = lower($1) AND status = 'pending' AND expires_at > now()
+                    """,
+                    email,
+                )
+            if existing_user is None and not is_bootstrap_user and pending_invitation is None:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This email does not have an active platform invitation.")
+            user = await connection.fetchrow(
+                """
+                INSERT INTO platform_users (oidc_issuer, oidc_subject, email, email_verified, display_name)
+                VALUES ($1, $2, $3, $4, $5)
+                ON CONFLICT (oidc_issuer, oidc_subject) DO UPDATE SET
+                    email = EXCLUDED.email,
+                    email_verified = EXCLUDED.email_verified,
+                    display_name = EXCLUDED.display_name,
+                    updated_at = now()
+                RETURNING id, email, global_role, is_active
+                """,
+                issuer,
+                claims["sub"],
+                email,
+                email_verified,
+                name,
+            )
+            if not user["is_active"]:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This platform account is disabled.")
+            if is_bootstrap_user:
+                await connection.execute(
+                    "UPDATE platform_users SET global_role = 'platform_superadmin' WHERE id = $1",
+                    user["id"],
+                )
+                user = dict(user)
+                user["global_role"] = "platform_superadmin"
+                await connection.execute(
+                    "INSERT INTO platform_audit_events (actor_user_id, action_code, resource_type, resource_id) "
+                    "VALUES ($1, 'bootstrap_superadmin', 'platform_user', $1)",
+                    user["id"],
+                )
+            if email and email_verified:
+                invitation = await connection.fetchrow(
+                    """
+                    UPDATE platform_invitations
+                    SET status = 'accepted', accepted_by_user_id = $2
+                    WHERE lower(email) = lower($1) AND status = 'pending' AND expires_at > now()
+                    RETURNING id, created_by_user_id
+                    """,
+                    email,
+                    user["id"],
+                )
+                if invitation is not None:
+                    await connection.execute(
+                        """
+                        INSERT INTO platform_audit_events
+                            (actor_user_id, action_code, resource_type, resource_id, details)
+                        VALUES ($1, 'invitation_accepted', 'platform_invitation', $2, '{}'::jsonb)
+                        """,
+                        user["id"],
+                        invitation["id"],
+                    )
+            raw_session = secrets.token_urlsafe(48)
+            csrf_token = secrets.token_urlsafe(32)
+            now = _utc_now()
+            await connection.execute(
+                """
+                INSERT INTO platform_sessions
+                    (user_id, token_hash, csrf_token, created_at, last_seen_at, idle_expires_at, expires_at)
+                VALUES ($1, $2, $3, $4, $4, $5, $6)
+                """,
+                user["id"],
+                db.token_hash(raw_session),
+                csrf_token,
+                now,
+                now + timedelta(minutes=settings.SESSION_IDLE_MINUTES),
+                now + timedelta(hours=settings.SESSION_ABSOLUTE_HOURS),
+            )
+    response = RedirectResponse(row["return_to"], status_code=status.HTTP_303_SEE_OTHER)
+    _session_cookie(
+        response,
+        settings.SESSION_COOKIE_NAME,
+        raw_session,
+        int(timedelta(hours=settings.SESSION_ABSOLUTE_HOURS).total_seconds()),
+    )
+    _clear_cookie(response, settings.SESSION_STATE_COOKIE, "/auth")
+    return response
+
+
+@app.get("/api/session")
+async def read_session(request: Request) -> dict:
+    session = await _require_session(request)
+    hospitals = await _session_hospitals(session)
+    active = await _resolve_active_hospital(session)
+    active_services = next(
+        (hospital["services"] for hospital in hospitals if active and hospital["id"] == str(active["id"])),
+        [],
+    )
+    csrf_token = session["csrf_token"]
+    return {
+        "user": {
+            "id": str(session["user_id"]),
+            "email": session["email"],
+            "email_verified": session["email_verified"],
+            "display_name": session["display_name"],
+            "global_role": session["global_role"],
+        },
+        "csrf_token": csrf_token,
+        "active_hospital": (
+            {"id": str(active["id"]), "name": active["name"], "slug": active["slug"], "services": active_services}
+            if active else None
+        ),
+        "hospitals": hospitals,
+        "services": settings.SERVICE_URLS,
+        "session_expires_at": session["expires_at"].isoformat(),
+    }
+
+
+@app.post("/api/session/active-hospital")
+async def set_active_hospital(
+    request: Request,
+    body: ActiveHospitalUpdate,
+    x_platform_csrf: Annotated[str | None, Header()] = None,
+) -> dict[str, str]:
+    session = await _require_session(request)
+    _require_csrf(session, x_platform_csrf)
+    hospital = await _resolve_active_hospital(session, body.hospital_id)
+    if hospital is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Hospital access is not available.")
+    await db.pool().execute(
+        "UPDATE platform_sessions SET active_hospital_id = $2 WHERE id = $1",
+        session["session_id"],
+        body.hospital_id,
+    )
+    return {"id": str(hospital["id"]), "name": hospital["name"]}
+
+
+@app.post("/api/auth/logout")
+async def logout(
+    request: Request,
+    return_to: str | None = None,
+    x_platform_csrf: Annotated[str | None, Header()] = None,
+) -> JSONResponse:
+    session = await _require_session(request)
+    _require_csrf(session, x_platform_csrf)
+    await db.pool().execute(
+        "UPDATE platform_sessions SET revoked_at = now() WHERE id = $1",
+        session["session_id"],
+    )
+    _, client_id, _ = settings.require_oidc_config()
+    post_logout_redirect_uri = _safe_return_to(return_to) if return_to else str(request.base_url)
+    logout_query = urllib.parse.urlencode({"client_id": client_id, "returnTo": post_logout_redirect_uri})
+    response = JSONResponse({"logout_url": f"{settings.auth0_origin()}/v2/logout?{logout_query}"})
+    _clear_cookie(response, settings.SESSION_COOKIE_NAME)
+    return response
+
+
+@app.get("/api/admin/hospitals")
+async def admin_hospitals(request: Request) -> list[dict]:
+    await _require_superadmin(request)
+    rows = await db.pool().fetch(
+        """
+        SELECT h.id, h.name, h.slug, h.is_active, h.created_at,
+               COALESCE(jsonb_agg(jsonb_build_object('service_code', hs.service_code, 'is_enabled', hs.is_enabled))
+                        FILTER (WHERE hs.service_code IS NOT NULL), '[]'::jsonb) AS services
+        FROM hospitals AS h
+        LEFT JOIN hospital_services AS hs ON hs.hospital_id = h.id
+        GROUP BY h.id
+        ORDER BY lower(h.name), h.id
+        """
+    )
+    return [{**dict(row), "id": str(row["id"]), "services": row["services"]} for row in rows]
+
+
+@app.post("/api/admin/hospitals", status_code=status.HTTP_201_CREATED)
+async def create_hospital(
+    request: Request,
+    body: HospitalCreate,
+    x_platform_csrf: Annotated[str | None, Header()] = None,
+) -> dict:
+    session = await _require_superadmin(request, x_platform_csrf)
+    if not set(body.enabled_services).issubset(SERVICE_CODES):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unknown service code.")
+    if len(set(body.enabled_services)) != len(body.enabled_services):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Duplicate service code.")
+    pool = db.pool()
+    try:
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                hospital = await connection.fetchrow(
+                    """
+                    INSERT INTO hospitals (name, slug, created_by_user_id)
+                    VALUES ($1, $2, $3)
+                    RETURNING id, name, slug, is_active, created_at
+                    """,
+                    body.name.strip(),
+                    body.slug,
+                    session["user_id"],
+                )
+                await connection.execute(
+                    "UPDATE platform_sessions SET active_hospital_id = COALESCE(active_hospital_id, $2) WHERE id = $1",
+                    session["session_id"],
+                    hospital["id"],
+                )
+                for service_code in body.enabled_services:
+                    await connection.execute(
+                        """
+                        INSERT INTO hospital_services (hospital_id, service_code, is_enabled, updated_by_user_id)
+                        VALUES ($1, $2, TRUE, $3)
+                        """,
+                        hospital["id"],
+                        service_code,
+                        session["user_id"],
+                    )
+                await connection.execute(
+                    """
+                    INSERT INTO platform_audit_events
+                        (actor_user_id, hospital_id, action_code, resource_type, resource_id, details)
+                    VALUES ($1, $2, 'hospital_created', 'hospital', $2, $3::jsonb)
+                    """,
+                    session["user_id"],
+                    hospital["id"],
+                    json.dumps({"enabled_services": body.enabled_services}),
+                )
+    except Exception as error:
+        if "unique" in str(error).lower() or "duplicate" in str(error).lower():
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Hospital slug already exists.") from error
+        raise
+    return {**dict(hospital), "id": str(hospital["id"]), "services": body.enabled_services}
+
+
+@app.put("/api/admin/hospitals/{hospital_id}/services/{service_code}")
+async def set_hospital_service(
+    request: Request,
+    hospital_id: UUID,
+    service_code: str,
+    body: HospitalServiceUpdate,
+    x_platform_csrf: Annotated[str | None, Header()] = None,
+) -> dict:
+    session = await _require_superadmin(request, x_platform_csrf)
+    if service_code not in SERVICE_CODES:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown service.")
+    row = await db.pool().fetchrow(
+        """
+        INSERT INTO hospital_services (hospital_id, service_code, is_enabled, updated_by_user_id)
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (hospital_id, service_code) DO UPDATE SET
+            is_enabled = EXCLUDED.is_enabled,
+            updated_by_user_id = EXCLUDED.updated_by_user_id,
+            updated_at = now()
+        RETURNING hospital_id, service_code, is_enabled
+        """,
+        hospital_id,
+        service_code,
+        body.is_enabled,
+        session["user_id"],
+    )
+    await _write_audit(
+        actor_user_id=session["user_id"],
+        hospital_id=hospital_id,
+        action_code="hospital_service_changed",
+        resource_type="hospital_service",
+        details={"service_code": service_code, "enabled": body.is_enabled},
+    )
+    return {"hospital_id": str(row["hospital_id"]), "service_code": row["service_code"], "is_enabled": row["is_enabled"]}
+
+
+@app.get("/api/admin/users")
+async def admin_users(request: Request, hospital_id: UUID | None = None) -> list[dict]:
+    await _require_superadmin(request)
+    rows = await db.pool().fetch(
+        """
+        SELECT u.id, u.email, u.email_verified, u.display_name, u.global_role, u.is_active,
+               m.hospital_id, m.is_active AS membership_active,
+               g.id AS grant_id, g.service_code, g.role_code, g.is_enabled AS grant_enabled
+        FROM platform_users AS u
+        LEFT JOIN hospital_memberships AS m ON m.user_id = u.id
+        LEFT JOIN service_grants AS g ON g.user_id = u.id AND g.hospital_id = m.hospital_id
+        WHERE $1::uuid IS NULL OR m.hospital_id = $1
+        ORDER BY lower(u.display_name), u.id, g.service_code
+        """,
+        hospital_id,
+    )
+    users: dict[str, dict] = {}
+    for row in rows:
+        user_id = str(row["id"])
+        user = users.setdefault(
+            user_id,
+            {
+                "id": user_id,
+                "email": row["email"],
+                "email_verified": row["email_verified"],
+                "display_name": row["display_name"],
+                "global_role": row["global_role"],
+                "is_active": row["is_active"],
+                "memberships": {},
+            },
+        )
+        if row["hospital_id"] is not None:
+            membership_id = str(row["hospital_id"])
+            membership = user["memberships"].setdefault(
+                membership_id,
+                {"hospital_id": membership_id, "is_active": row["membership_active"], "grants": []},
+            )
+            if row["grant_id"] is not None:
+                membership["grants"].append(
+                    {
+                        "id": str(row["grant_id"]),
+                        "service_code": row["service_code"],
+                        "role_code": row["role_code"],
+                        "is_enabled": row["grant_enabled"],
+                    }
+                )
+    return list(users.values())
+
+
+@app.get("/api/admin/invitations")
+async def admin_invitations(request: Request) -> list[dict]:
+    await _require_superadmin(request)
+    rows = await db.pool().fetch(
+        """
+        SELECT i.id, i.email, i.display_name, i.status, i.created_at, i.expires_at,
+               creator.display_name AS created_by
+        FROM platform_invitations AS i
+        JOIN platform_users AS creator ON creator.id = i.created_by_user_id
+        WHERE i.status = 'pending' AND i.expires_at > now()
+        ORDER BY i.created_at DESC, i.id
+        """
+    )
+    return [{**dict(row), "id": str(row["id"])} for row in rows]
+
+
+@app.post("/api/admin/users", status_code=status.HTTP_201_CREATED)
+async def invite_platform_user(
+    request: Request,
+    body: PlatformUserInvite,
+    x_platform_csrf: Annotated[str | None, Header()] = None,
+) -> dict:
+    session = await _require_superadmin(request, x_platform_csrf)
+    email = body.email.strip().casefold()
+    existing_invitation = await db.pool().fetchval(
+        "SELECT EXISTS(SELECT 1 FROM platform_invitations WHERE lower(email) = $1 AND status = 'pending' AND expires_at > now())",
+        email,
+    )
+    if existing_invitation:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A pending invitation already exists for this email.")
+    row = await db.pool().fetchrow(
+        """
+        INSERT INTO platform_invitations (email, display_name, created_by_user_id, expires_at)
+        VALUES ($1, $2, $3, now() + interval '7 days')
+        RETURNING id, email, display_name, status, expires_at
+        """,
+        email,
+        body.display_name.strip(),
+        session["user_id"],
+    )
+    await _write_audit(
+        actor_user_id=session["user_id"],
+        action_code="platform_user_invited",
+        resource_type="platform_invitation",
+        resource_id=row["id"],
+        details={"identity_provider": "auth0", "account_provisioning": "separate_onboarding"},
+    )
+    return {
+        **dict(row),
+        "id": str(row["id"]),
+        "auth0_account_created": False,
+        "activation_email_sent": False,
+        "message": "Invitation recorded. Complete Auth0 account setup through the separate onboarding process, then sign in with this verified email.",
+    }
+
+
+@app.post("/api/admin/service-grants", status_code=status.HTTP_200_OK)
+async def grant_service(
+    request: Request,
+    body: ServiceGrantUpdate,
+    x_platform_csrf: Annotated[str | None, Header()] = None,
+) -> dict:
+    session = await _require_superadmin(request, x_platform_csrf)
+    if body.service_code not in SERVICE_CODES or body.role_code not in ROLE_CODES:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unknown service or role.")
+    pool = db.pool()
+    async with pool.acquire() as connection:
+        async with connection.transaction():
+            enabled = await connection.fetchval(
+                "SELECT is_enabled FROM hospital_services WHERE hospital_id = $1 AND service_code = $2",
+                body.hospital_id,
+                body.service_code,
+            )
+            if enabled is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Hospital service is not configured.")
+            await connection.execute(
+                """
+                INSERT INTO hospital_memberships (hospital_id, user_id, created_by_user_id)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (hospital_id, user_id) DO UPDATE SET is_active = TRUE
+                """,
+                body.hospital_id,
+                body.user_id,
+                session["user_id"],
+            )
+            grant = await connection.fetchrow(
+                """
+                INSERT INTO service_grants (hospital_id, user_id, service_code, role_code, granted_by_user_id)
+                VALUES ($1, $2, $3, $4, $5)
+                ON CONFLICT (hospital_id, user_id, service_code) DO UPDATE SET
+                    role_code = EXCLUDED.role_code,
+                    is_enabled = TRUE,
+                    granted_by_user_id = EXCLUDED.granted_by_user_id,
+                    updated_at = now()
+                RETURNING id, hospital_id, user_id, service_code, role_code, is_enabled
+                """,
+                body.hospital_id,
+                body.user_id,
+                body.service_code,
+                body.role_code,
+                session["user_id"],
+            )
+            await connection.execute(
+                """
+                INSERT INTO platform_audit_events
+                    (actor_user_id, hospital_id, action_code, resource_type, resource_id, details)
+                VALUES ($1, $2, 'service_granted', 'service_grant', $3, $4::jsonb)
+                """,
+                session["user_id"],
+                body.hospital_id,
+                grant["id"],
+                json.dumps({"service_code": body.service_code, "role_code": body.role_code}),
+            )
+    return {**dict(grant), "id": str(grant["id"]), "hospital_id": str(grant["hospital_id"]), "user_id": str(grant["user_id"])}
+
+
+@app.delete("/api/admin/service-grants/{grant_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def revoke_service(
+    request: Request,
+    grant_id: UUID,
+    x_platform_csrf: Annotated[str | None, Header()] = None,
+) -> Response:
+    session = await _require_superadmin(request, x_platform_csrf)
+    row = await db.pool().fetchrow(
+        "UPDATE service_grants SET is_enabled = FALSE, updated_at = now() WHERE id = $1 RETURNING hospital_id, service_code",
+        grant_id,
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Service grant not found.")
+    await _write_audit(
+        actor_user_id=session["user_id"],
+        hospital_id=row["hospital_id"],
+        action_code="service_revoked",
+        resource_type="service_grant",
+        resource_id=grant_id,
+        details={"service_code": row["service_code"]},
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.post("/internal/session/introspect")
+async def introspect_session(
+    body: SessionIntrospection,
+    authorization: Annotated[str | None, Header()] = None,
+) -> dict:
+    if body.service_code not in SERVICE_CODES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unknown service.")
+    configured_key = settings.SERVICE_KEYS.get(body.service_code, "")
+    provided_key = authorization.removeprefix("Bearer ") if authorization else ""
+    if not configured_key or not secrets.compare_digest(provided_key, configured_key):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Service authentication failed.")
+    session = await _get_session(body.session_token)
+    if session is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Portal session expired or revoked.")
+    hospital = await _resolve_active_hospital(session, body.hospital_id)
+    if hospital is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Choose an authorized hospital in the portal.")
+    if body.action == "write":
+        _require_csrf(session, body.csrf_token)
+    if session["global_role"] == "platform_superadmin":
+        service_role = "platform_superadmin"
+        can_write = True
+    else:
+        grant = await db.pool().fetchrow(
+            """
+            SELECT g.role_code
+            FROM service_grants AS g
+            JOIN hospital_services AS hs
+              ON hs.hospital_id = g.hospital_id AND hs.service_code = g.service_code
+            WHERE g.hospital_id = $1 AND g.user_id = $2 AND g.service_code = $3
+              AND g.is_enabled AND hs.is_enabled
+              AND EXISTS (
+                  SELECT 1 FROM hospital_memberships AS m
+                  WHERE m.hospital_id = g.hospital_id AND m.user_id = g.user_id AND m.is_active
+              )
+            """,
+            hospital["id"],
+            session["user_id"],
+            body.service_code,
+        )
+        if grant is None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Service access is not assigned.")
+        service_role = grant["role_code"]
+        can_write = service_role == "doctor_nurse"
+    if body.action == "write" and not can_write:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This service role is read-only.")
+    return {
+        "active": True,
+        "user_id": str(session["user_id"]),
+        "display_name": session["display_name"],
+        "email": session["email"],
+        "hospital_id": str(hospital["id"]),
+        "hospital_name": hospital["name"],
+        "service_code": body.service_code,
+        "service_role": service_role,
+        "global_role": session["global_role"],
+        "can_read": True,
+        "can_write": can_write,
+    }
+
+
+portal_build_directory = Path(__file__).resolve().parents[1] / "platform_portal" / "dist"
+if portal_build_directory.exists():
+    app.mount("/", StaticFiles(directory=portal_build_directory, html=True), name="portal")

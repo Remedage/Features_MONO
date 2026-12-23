@@ -8,14 +8,14 @@
 
 @media (max-width: 740px) {
   .app-shell { display: block; }
-  .sidebar { width: 100%; min-height: 0; height: 56px; flex-direction: row; align-items: center; justify-content: space-between; padding: 0 14px; border-right: 0; border-bottom: 1px solid #e6ebe7; }
+  .sidebar { width: 100%; min-height: 0; height: 56px; flex-direction: row; align-items: center; justify-content: space-between; padding: 0 14px; border-right: 0; border-bottom: 1px solid #e4e9e7; }
   .sidebar-brand-row { flex: 0 0 auto; }
   .sidebar-collapse-button { display: none; }
   .brand { gap: 8px; padding: 0; }
   .brand-mark { width: 28px; height: 28px; }
   .brand-name { font-size: 13px; }
   .brand-name span { font-size: 10px; }
-  .workspace-label, .sidebar-section-heading, .patient-filters, .sidebar-categories, .sidebar-spacer, .sidebar-tip, .profile-card { display: none; }
+  .sidebar-section-label, .sidebar-section-heading, .patient-filters, .sidebar-categories, .sidebar-spacer, .sidebar-tip, .profile-card { display: none; }
   .sidebar-collapsed .sidebar { width: 100%; flex-basis: auto; min-height: 0; height: 56px; flex-direction: row; align-items: center; justify-content: space-between; padding: 0 14px; }
   .sidebar-collapsed .sidebar-brand-row { flex-direction: row; justify-content: flex-start; gap: 0; }
   .sidebar-collapsed .brand-name { display: block; }
@@ -33,10 +33,6 @@
   .nav-count { display: none; }
   .main-content { padding: 0 15px 14px; }
   .topbar { min-height: 50px; }
-  .header-workspace { gap: 4px; }
-  .workspace-picker { gap: 4px; font-size: 10px; }
-  .workspace-picker select { max-width: 130px; padding: 5px; font-size: 10px; }
-  .workspace-manage-button { min-height: 27px; padding: 0 6px; font-size: 10px; }
   .topbar-actions { gap: 7px; }
   .search-box { width: 170px; height: 29px; }
   .search-box input { font-size: 10px; }
@@ -90,8 +86,6 @@
   .timezone-picker > span { display: none; }
   .timezone-picker select { max-width: 78px; }
   .topbar-actions { gap: 5px; }
-  .workspace-picker > span { display: none; }
-  .workspace-picker select { max-width: 105px; }
   .breadcrumb { gap: 4px; font-size: 10px; }
   .eyebrow { font-size: 10px; }
   .page-heading h1 { font-size: 21px; }
@@ -129,7 +123,7 @@
   .calendar-toolbar { flex-wrap: wrap; justify-content: flex-start; padding-top: 8px; padding-bottom: 8px; }
   .view-switch { margin-left: auto; }
   .message-drafts-layout { grid-template-columns: minmax(0, 1fr); }
-  .message-appointment-list { max-height: 230px; overflow: auto; border-right: 0; border-bottom: 1px solid #e9eeea; }
+  .message-appointment-list { max-height: 230px; overflow: auto; border-right: 0; border-bottom: 1px solid #eef2ef; }
   .message-compose-panel { padding: 17px; }
   .day-view-backdrop { padding: 12px; }
   .day-view-dialog { max-height: 94vh; }

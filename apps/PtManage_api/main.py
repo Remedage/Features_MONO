@@ -2,98 +2,92 @@
 
 import asyncio
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import hmac
 import json
 import os
-from urllib.parse import urlencode
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
 from urllib.request import Request as URLRequest, urlopen
-from uuid import uuid4
+from uuid import UUID
 
-from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Request, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
-from psycopg.errors import UniqueViolation
+from platform_auth import introspect_request
+from db import reset_request_hospital, set_request_hospital
 
 if __package__:
     from .function.function import OCRUnavailableError, extract_patient_fields_from_image
-    from .auth_security import hash_password, hash_session_token, new_session_token, verify_password
-else:  # Also support `fastapi dev backend/main.py` from the project root.
+else:  # Also support direct module imports from this API directory.
     from function.function import OCRUnavailableError, extract_patient_fields_from_image
-    from auth_security import hash_password, hash_session_token, new_session_token, verify_password
 
 if __package__:
     from .db import (
-        create_initial_user,
-        create_session,
         create_patient,
         create_treatment,
-        delete_session,
-        get_user_by_email,
-        get_user_by_google_sub,
-        get_user_for_session,
-        initial_account_exists,
-        link_google_identity,
+        create_patient_document,
         get_patient,
-        initialize_database,
         list_patients,
         list_treatments,
+        list_patient_documents,
+        get_patient_document,
+        list_patient_references,
+        update_patient_document,
+        finalize_patient_document,
+        archive_patient_document,
         update_patient,
         update_workflow,
     )
     from .schema import (
         PatientCreate,
         PatientRead,
+        PatientReferenceRead,
         PatientSummary,
         PatientUpdate,
-        AuthLoginRequest,
-        AuthSetupRequest,
-        AuthStatus,
-        AuthUserRead,
         PatientScanRead,
         TreatmentCreate,
         TreatmentRead,
         WorkflowUpdate,
+        PatientDocumentCreate,
+        PatientDocumentUpdate,
+        PatientDocumentRead,
     )
-else:  # Also support `fastapi dev backend/main.py` from the project root.
+else:  # Also support direct module imports from this API directory.
     from db import (
-        create_initial_user,
-        create_session,
         create_patient,
         create_treatment,
-        delete_session,
-        get_user_by_email,
-        get_user_by_google_sub,
-        get_user_for_session,
-        initial_account_exists,
-        link_google_identity,
+        create_patient_document,
         get_patient,
-        initialize_database,
         list_patients,
         list_treatments,
+        list_patient_documents,
+        get_patient_document,
+        list_patient_references,
+        update_patient_document,
+        finalize_patient_document,
+        archive_patient_document,
         update_patient,
         update_workflow,
     )
     from schema import (
         PatientCreate,
         PatientRead,
+        PatientReferenceRead,
         PatientSummary,
         PatientUpdate,
-        AuthLoginRequest,
-        AuthSetupRequest,
-        AuthStatus,
-        AuthUserRead,
         PatientScanRead,
         TreatmentCreate,
         TreatmentRead,
         WorkflowUpdate,
+        PatientDocumentCreate,
+        PatientDocumentUpdate,
+        PatientDocumentRead,
     )
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    """Initialize PostgreSQL tables before the dashboard and API begin serving."""
-    initialize_database()
+    """Start the service after its explicitly applied Alembic migration."""
     yield
 
 
@@ -104,23 +98,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-SESSION_COOKIE_NAME = "ptmanage_session"
-SESSION_DURATION = timedelta(days=7)
-SESSION_COOKIE_SECURE = os.getenv("AUTH_COOKIE_SECURE", "false").strip().lower() == "true"
-GOOGLE_STATE_COOKIE_NAME = "ptmanage_google_state"
-GOOGLE_STATE_DURATION = 600
-GOOGLE_AUTHORIZATION_URL = "https://accounts.google.com/o/oauth2/v2/auth"
-GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
-GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
-GOOGLE_CALLBACK_URI = os.getenv(
-    "GOOGLE_REDIRECT_URI",
-    "http://localhost:8001/api/auth/google/callback",
-).strip()
-AUTH_FRONTEND_URL = os.getenv("PATIENT_FRONTEND_URL", "http://localhost:51404/").strip()
-
 cors_origins = [
     origin.strip()
-    for origin in os.getenv("PATIENT_CORS_ORIGINS", "http://localhost:51404").split(",")
+    for origin in os.getenv("PATIENT_CORS_ORIGINS", "").split(",")
     if origin.strip()
 ]
 MAX_SCAN_UPLOAD_BYTES = 12 * 1024 * 1024
@@ -130,133 +110,106 @@ app.add_middleware(
     allow_origins=cors_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH"],
-    allow_headers=["Content-Type"],
+    allow_headers=["Content-Type", "X-Platform-CSRF"],
 )
 
 
-def _public_user(user: dict) -> dict:
-    """Remove private account fields before returning user data to the sign-in UI."""
+@app.middleware("http")
+async def require_platform_access(request: Request, call_next):
+    """Gate every patient-data API request on central identity and service access."""
+    path = request.url.path
+    if request.method == "OPTIONS" or path in {"/", "/api/health"} or not path.startswith("/api/"):
+        return await call_next(request)
+    if path == "/internal/integrations/scheduler/patients":
+        return await call_next(request)
+    identity = await introspect_request(request)
+    request.state.platform_identity = identity
+    context_token = set_request_hospital(identity.hospital_id)
+    try:
+        return await call_next(request)
+    finally:
+        reset_request_hospital(context_token)
+
+
+def require_authenticated_user(request: Request) -> dict:
+    """Expose the centrally authenticated principal to protected route dependencies."""
+    identity = getattr(request.state, "platform_identity", None)
+    if identity is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign in through the project portal.")
     return {
-        "id": user["id"],
-        "display_name": user["display_name"],
-        "email": user["email"],
-        "created_at": user["created_at"],
+        "id": str(identity.user_id),
+        "display_name": identity.display_name,
+        "email": identity.email,
+        "hospital_id": str(identity.hospital_id),
+        "global_role": identity.global_role,
+        "service_role": identity.service_role,
     }
 
 
-def _set_session_cookie(response: Response, user: dict) -> None:
-    """Create the server session and attach its HttpOnly cookie to the browser."""
-    token = new_session_token()
-    expires_at = datetime.now(timezone.utc) + SESSION_DURATION
-    create_session(user["id"], hash_session_token(token), expires_at)
-    response.set_cookie(
-        key=SESSION_COOKIE_NAME,
-        value=token,
-        max_age=int(SESSION_DURATION.total_seconds()),
-        expires=expires_at,
-        path="/api",
-        secure=SESSION_COOKIE_SECURE,
-        httponly=True,
-        samesite="lax",
+@app.get(
+    "/internal/integrations/scheduler/patients",
+    response_model=list[PatientReferenceRead],
+    tags=["service integration"],
+)
+async def scheduler_patient_references(
+    request: Request,
+    limit: int = Query(default=500, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> list[dict]:
+    """Expose minimal PtManage patient references to an authenticated Scheduler session."""
+    expected_key = os.getenv("SCHEDULER_SERVICE_KEY", "").strip()
+    supplied_authorization = request.headers.get("Authorization", "")
+    supplied_key = supplied_authorization.removeprefix("Bearer ").strip()
+    if not expected_key:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Scheduler integration is not configured.")
+    if not supplied_authorization.startswith("Bearer ") or not hmac.compare_digest(supplied_key, expected_key):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Scheduler service authentication failed.")
+
+    identity = await introspect_request(request, service_code="scheduler", action="read")
+    ptmanage_access = await introspect_request(request, service_code="ptmanage", action="read")
+    if ptmanage_access.hospital_id != identity.hospital_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Scheduler and PtManage must be assigned to the same active hospital.")
+    context_token = set_request_hospital(identity.hospital_id)
+    try:
+        return await asyncio.to_thread(list_patient_references, limit, offset)
+    finally:
+        reset_request_hospital(context_token)
+
+
+def _meddocs_request(request: Request, path: str) -> dict | list:
+    meddocs_url = os.getenv("MEDDOCS_API_URL", "").strip().rstrip("/")
+    raw_session = request.cookies.get("remedage_platform_session")
+    if not meddocs_url or not raw_session:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="MedDocs integration is not configured.")
+    remote_request = URLRequest(
+        f"{meddocs_url}{path}",
+        headers={
+            "Cookie": f"remedage_platform_session={raw_session}",
+            "Accept": "application/json",
+        },
     )
+    try:
+        with urlopen(remote_request, timeout=8) as response:
+            return json.loads(response.read())
+    except HTTPError as error:
+        if error.code in (401, 403):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="MedDocs access is not assigned for this hospital.") from error
+        if error.code == 404:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="MedDocs workflow was not found.") from error
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="MedDocs workflow service is unavailable.") from error
+    except (URLError, TimeoutError, json.JSONDecodeError) as error:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="MedDocs workflow service is unavailable.") from error
 
 
-def require_authenticated_user(
-    session_token: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
-) -> dict:
-    """Guard patient and account endpoints used by authenticated application pages."""
-    user = get_user_for_session(hash_session_token(session_token)) if session_token else None
-    if user is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign in to continue")
-    return _public_user(user)
-
-
-def _google_credentials() -> tuple[str, str]:
-    """Load Google OAuth credentials for the sign-in page's Google action."""
-    client_id = os.getenv("GOOGLE_AUTH", "").strip()
-    client_secret = os.getenv("CLIENT_SEC", "").strip()
-    if not client_id or not client_secret or not GOOGLE_CALLBACK_URI:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Google sign-in is not configured",
-        )
-    return client_id, client_secret
-
-
-def _google_json_request(
-    url: str,
-    *,
-    form_data: dict[str, str] | None = None,
-    access_token: str | None = None,
-) -> dict:
-    """Exchange Google OAuth data and fetch the signed-in profile."""
-    headers = {"Accept": "application/json"}
-    body = None
-    if form_data is not None:
-        headers["Content-Type"] = "application/x-www-form-urlencoded"
-        body = urlencode(form_data).encode("utf-8")
-    if access_token is not None:
-        headers["Authorization"] = f"Bearer {access_token}"
-    request = URLRequest(url, data=body, headers=headers)
-    with urlopen(request, timeout=10) as response:
-        result = json.loads(response.read())
-    if not isinstance(result, dict):
-        raise ValueError("Google returned an invalid response")
+async def _verified_meddocs_workflow(request: Request, workflow_id: UUID) -> dict:
+    result = await asyncio.to_thread(
+        _meddocs_request,
+        request,
+        f"/api/me/workflows/{quote(str(workflow_id), safe='')}/expanded",
+    )
+    if not isinstance(result, dict) or not isinstance(result.get("workflow"), dict):
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="MedDocs returned an invalid workflow record.")
     return result
-
-
-def _google_auth_error(error_code: str) -> RedirectResponse:
-    """Return Google sign-in failures to the AuthPage with a displayable error code."""
-    response = RedirectResponse(
-        f"{AUTH_FRONTEND_URL.rstrip('/')}/login?auth_error={error_code}",
-        status_code=status.HTTP_303_SEE_OTHER,
-    )
-    response.delete_cookie(
-        key=GOOGLE_STATE_COOKIE_NAME,
-        path="/api/auth/google/callback",
-        secure=SESSION_COOKIE_SECURE,
-        httponly=True,
-        samesite="lax",
-    )
-    return response
-
-
-def _resolve_google_user(subject: str, email: str, display_name: str) -> dict:
-    """Find or securely link the Google identity permitted to use this workspace."""
-    user = get_user_by_google_sub(subject)
-    if user is not None:
-        return user
-
-    if not initial_account_exists():
-        user = {
-            "id": str(uuid4()),
-            "display_name": display_name,
-            "email": email,
-            "google_sub": subject,
-            "created_at": datetime.now(timezone.utc),
-        }
-        try:
-            create_initial_user(user)
-            return user
-        except UniqueViolation:
-            # Another sign-in may have completed first; resolve it below.
-            user = get_user_by_google_sub(subject)
-            if user is not None:
-                return user
-
-    user = get_user_by_email(email)
-    if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="This Google account is not authorized for this workspace",
-        )
-    linked_user = link_google_identity(user["id"], subject)
-    if linked_user is None:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="This Google account is not authorized for this workspace",
-        )
-    return linked_user
 
 
 @app.get("/", tags=["health"])
@@ -269,195 +222,6 @@ def root() -> dict[str, str]:
 def health() -> dict[str, str]:
     """Provide a lightweight health check for the local API service."""
     return {"status": "ok"}
-
-
-@app.get("/api/auth/status", response_model=AuthStatus, tags=["auth"])
-def auth_status(
-    session_token: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
-) -> dict:
-    """Tell AuthPage and AuthContext whether setup or sign-in is required."""
-    user = get_user_for_session(hash_session_token(session_token)) if session_token else None
-    setup_required = not initial_account_exists()
-    return {
-        "setup_required": setup_required,
-        "authenticated": user is not None,
-        "user": _public_user(user) if user is not None else None,
-    }
-
-
-@app.get("/api/auth/google", tags=["auth"], name="google_auth_start")
-def google_auth_start() -> RedirectResponse:
-    """Begin the Google OAuth redirect initiated from the AuthPage."""
-    try:
-        client_id, _ = _google_credentials()
-    except HTTPException:
-        return _google_auth_error("unavailable")
-    state = new_session_token()
-    query = urlencode(
-        {
-            "client_id": client_id,
-            "redirect_uri": GOOGLE_CALLBACK_URI,
-            "response_type": "code",
-            "scope": "openid email profile",
-            "state": state,
-            "prompt": "select_account",
-        }
-    )
-    response = RedirectResponse(
-        f"{GOOGLE_AUTHORIZATION_URL}?{query}",
-        status_code=status.HTTP_302_FOUND,
-    )
-    response.set_cookie(
-        key=GOOGLE_STATE_COOKIE_NAME,
-        value=state,
-        max_age=GOOGLE_STATE_DURATION,
-        path="/api/auth/google/callback",
-        secure=SESSION_COOKIE_SECURE,
-        httponly=True,
-        samesite="lax",
-    )
-    return response
-
-
-@app.get("/api/auth/google/callback", tags=["auth"], name="google_auth_callback")
-def google_auth_callback(
-    request: Request,
-    code: str | None = None,
-    state: str | None = None,
-    error: str | None = None,
-) -> Response:
-    """Validate Google's callback, establish a session, and return to the frontend."""
-    state_cookie = request.cookies.get(GOOGLE_STATE_COOKIE_NAME)
-    if not state or not state_cookie or not hmac.compare_digest(state, state_cookie):
-        return _google_auth_error("state")
-    if error:
-        return _google_auth_error("cancelled")
-    if not code:
-        return _google_auth_error("provider")
-
-    try:
-        client_id, client_secret = _google_credentials()
-        tokens = _google_json_request(
-            GOOGLE_TOKEN_URL,
-            form_data={
-                "code": code,
-                "client_id": client_id,
-                "client_secret": client_secret,
-                "redirect_uri": GOOGLE_CALLBACK_URI,
-                "grant_type": "authorization_code",
-            },
-        )
-        access_token = tokens.get("access_token")
-        if not isinstance(access_token, str) or not access_token:
-            raise ValueError("Google did not return an access token")
-        profile = _google_json_request(GOOGLE_USERINFO_URL, access_token=access_token)
-    except HTTPException as error_response:
-        error_code = "unavailable" if error_response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE else "provider"
-        return _google_auth_error(error_code)
-    except (OSError, ValueError):
-        return _google_auth_error("provider")
-
-    subject = profile.get("sub")
-    email_value = profile.get("email")
-    name_value = profile.get("name")
-    if (
-        not isinstance(subject, str)
-        or not subject
-        or not isinstance(email_value, str)
-        or "@" not in email_value
-        or profile.get("email_verified") is not True
-    ):
-        return _google_auth_error("unverified")
-
-    email = email_value.strip().lower()
-    display_name = name_value.strip()[:100] if isinstance(name_value, str) else ""
-    display_name = display_name or email.partition("@")[0]
-    try:
-        user = _resolve_google_user(subject, email, display_name)
-    except HTTPException as error_response:
-        error_code = "account" if error_response.status_code == status.HTTP_403_FORBIDDEN else "provider"
-        return _google_auth_error(error_code)
-
-    response = RedirectResponse(AUTH_FRONTEND_URL, status_code=status.HTTP_303_SEE_OTHER)
-    _set_session_cookie(response, user)
-    response.delete_cookie(
-        key=GOOGLE_STATE_COOKIE_NAME,
-        path="/api/auth/google/callback",
-        secure=SESSION_COOKIE_SECURE,
-        httponly=True,
-        samesite="lax",
-    )
-    return response
-
-
-@app.post(
-    "/api/auth/setup",
-    response_model=AuthUserRead,
-    status_code=status.HTTP_201_CREATED,
-    tags=["auth"],
-)
-def setup_initial_account(data: AuthSetupRequest, response: Response) -> dict:
-    """Create the first practice administrator from the AuthPage setup form."""
-    if initial_account_exists():
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Initial account setup has already been completed",
-        )
-    user = {
-        "id": str(uuid4()),
-        "display_name": data.display_name,
-        "email": data.email,
-        "password_hash": hash_password(data.password),
-        "created_at": datetime.now(timezone.utc),
-    }
-    try:
-        create_initial_user(user)
-    except UniqueViolation as error:
-        message = (
-            "Initial account setup has already been completed"
-            if initial_account_exists()
-            else "An account with this email already exists"
-        )
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=message) from error
-    _set_session_cookie(response, user)
-    return _public_user(user)
-
-
-@app.post("/api/auth/login", response_model=AuthUserRead, tags=["auth"])
-def login(data: AuthLoginRequest, response: Response) -> dict:
-    """Verify credentials submitted on AuthPage and create a browser session."""
-    user = get_user_by_email(data.email)
-    if user is None or not verify_password(data.password, user.get("password_hash", "")):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Email or password is incorrect",
-        )
-    _set_session_cookie(response, user)
-    return _public_user(user)
-
-
-@app.post("/api/auth/logout", tags=["auth"])
-def logout(
-    response: Response,
-    session_token: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
-) -> dict[str, str]:
-    """Invalidate the current session and clear the shared navigation cookie."""
-    if session_token:
-        delete_session(hash_session_token(session_token))
-    response.delete_cookie(
-        key=SESSION_COOKIE_NAME,
-        path="/api",
-        secure=SESSION_COOKIE_SECURE,
-        httponly=True,
-        samesite="lax",
-    )
-    return {"message": "Signed out"}
-
-
-@app.get("/api/auth/me", response_model=AuthUserRead, tags=["auth"])
-def get_current_user(user: dict = Depends(require_authenticated_user)) -> dict:
-    """Return the active account profile for authenticated frontend state."""
-    return user
 
 
 @app.post(
@@ -617,5 +381,152 @@ def treatment_summary(patient_id: str) -> dict:
     return {
         "patient": patient,
         "treatments": list_treatments(patient_id),
+        "documents": list_patient_documents(patient_id),
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+@app.get("/api/meddocs/workflows", tags=["MedDocs integration"])
+async def available_meddocs_workflows(request: Request) -> list[dict]:
+    """List reusable flows available to this signed-in hospital in MedDocs."""
+    result = await asyncio.to_thread(_meddocs_request, request, "/api/me/workflows")
+    if not isinstance(result, list):
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="MedDocs returned an invalid workflow list.")
+    return result
+
+
+@app.get("/api/meddocs/workflows/{workflow_id}", tags=["MedDocs integration"])
+async def get_meddocs_workflow(workflow_id: UUID, request: Request) -> dict:
+    return await _verified_meddocs_workflow(request, workflow_id)
+
+
+@app.get(
+    "/api/patients/{patient_id}/documents",
+    response_model=list[PatientDocumentRead],
+    tags=["patient documents"],
+)
+def patient_documents(patient_id: str) -> list[dict]:
+    if get_patient(patient_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
+    return list_patient_documents(patient_id)
+
+
+@app.post(
+    "/api/patients/{patient_id}/documents",
+    response_model=PatientDocumentRead,
+    status_code=status.HTTP_201_CREATED,
+    tags=["patient documents"],
+)
+async def create_patient_document_instance(
+    patient_id: str,
+    payload: PatientDocumentCreate,
+    request: Request,
+) -> dict:
+    if get_patient(patient_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
+    snapshot_size = len(json.dumps(payload.content_snapshot, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    if snapshot_size > 1_000_000:
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="The document content is too large.")
+    workflow = await _verified_meddocs_workflow(request, payload.flow_id)
+    workflow_data = workflow["workflow"]
+    if str(workflow_data.get("id")) != str(payload.flow_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="MedDocs workflow was not found.")
+    identity = request.state.platform_identity
+    record = create_patient_document(
+        patient_id=patient_id,
+        flow_id=str(payload.flow_id),
+        flow_version=int(workflow_data["version"]),
+        content_snapshot=payload.content_snapshot,
+        user_id=identity.user_id,
+    )
+    if record is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
+    return record
+
+
+@app.patch(
+    "/api/patients/{patient_id}/documents/{document_id}",
+    response_model=PatientDocumentRead,
+    tags=["patient documents"],
+)
+def update_patient_document_instance(
+    patient_id: str,
+    document_id: UUID,
+    payload: PatientDocumentUpdate,
+    request: Request,
+) -> dict:
+    if len(json.dumps(payload.content_snapshot, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > 1_000_000:
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="The document content is too large.")
+    current = get_patient_document(str(document_id), patient_id)
+    if current is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient document not found.")
+    if current["status"] != "draft":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Final documents are immutable. Create a correction draft instead.")
+    record = update_patient_document(
+        str(document_id),
+        patient_id,
+        payload.content_snapshot,
+        request.state.platform_identity.user_id,
+    )
+    if record is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only a draft patient document can be edited.")
+    return record
+
+
+@app.post(
+    "/api/patients/{patient_id}/documents/{document_id}/finalize",
+    response_model=PatientDocumentRead,
+    tags=["patient documents"],
+)
+def finalize_patient_document_instance(patient_id: str, document_id: UUID, request: Request) -> dict:
+    record = finalize_patient_document(str(document_id), patient_id, request.state.platform_identity.user_id)
+    if record is None:
+        if get_patient_document(str(document_id), patient_id) is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient document not found.")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only a draft patient document can be finalized.")
+    return record
+
+
+@app.post(
+    "/api/patients/{patient_id}/documents/{document_id}/corrections",
+    response_model=PatientDocumentRead,
+    status_code=status.HTTP_201_CREATED,
+    tags=["patient documents"],
+)
+def create_patient_document_correction(
+    patient_id: str,
+    document_id: UUID,
+    payload: PatientDocumentUpdate,
+    request: Request,
+) -> dict:
+    if len(json.dumps(payload.content_snapshot, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > 1_000_000:
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="The document content is too large.")
+    current = get_patient_document(str(document_id), patient_id)
+    if current is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient document not found.")
+    if current["status"] != "final":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only a final document can be corrected.")
+    record = create_patient_document(
+        patient_id=patient_id,
+        flow_id=str(current["meddocs_flow_id"]),
+        flow_version=current["meddocs_flow_version"],
+        content_snapshot=payload.content_snapshot,
+        user_id=request.state.platform_identity.user_id,
+        supersedes_id=str(current["id"]),
+        version=current["version"] + 1,
+    )
+    if record is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
+    return record
+
+
+@app.post(
+    "/api/patients/{patient_id}/documents/{document_id}/archive",
+    response_model=PatientDocumentRead,
+    tags=["patient documents"],
+)
+def archive_patient_document_instance(patient_id: str, document_id: UUID, request: Request) -> dict:
+    record = archive_patient_document(str(document_id), patient_id, request.state.platform_identity.user_id)
+    if record is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient document not found.")
+    return record

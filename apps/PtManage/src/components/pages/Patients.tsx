@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react"
 import { Camera, ChevronRight, FileImage, Search, UserPlus, X } from "lucide-react"
 import { Link, useSearchParams } from "react-router"
 import { api, type Patient, type PatientInput } from "@/api"
+import { useAuth } from "@/components/AuthContext"
 
 const inputClass = "w-full rounded-lg border border-input bg-background px-3.5 py-2.5 text-sm text-foreground shadow-sm outline-none transition focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
 const secondaryButtonClass = "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-border bg-background px-3.5 py-2 text-sm font-semibold text-foreground transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-wait disabled:opacity-60"
@@ -10,9 +11,11 @@ const primaryButtonClass = "inline-flex min-h-10 items-center justify-center gap
 /** Shows searchable patient records and the reception intake workflow. */
 export function Patients() {
   const [searchParams] = useSearchParams()
+  const { user } = useAuth()
+  const canWrite = user?.can_write ?? false
   const [patients, setPatients] = useState<Patient[]>([])
   const [query, setQuery] = useState("")
-  const [creating, setCreating] = useState(() => searchParams.get("create") === "true")
+  const [creating, setCreating] = useState(() => canWrite && searchParams.get("create") === "true")
   const [error, setError] = useState("")
   const [loadingPatients, setLoadingPatients] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -210,10 +213,10 @@ export function Patients() {
           <h1 className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">Patients</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">Search patient records or start a reception intake.</p>
         </div>
-        <button type="button" disabled={busy || scanning} className={primaryButtonClass} onClick={toggleIntakeForm}>
+        {canWrite && <button type="button" disabled={busy || scanning} className={primaryButtonClass} onClick={toggleIntakeForm}>
           {creating ? <X aria-hidden="true" size={17} /> : <UserPlus aria-hidden="true" size={17} />}
           {creating ? "Close intake" : "New patient"}
-        </button>
+        </button>}
       </header>
 
       {error && <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">{error}</p>}

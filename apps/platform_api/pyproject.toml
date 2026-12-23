@@ -1,0 +1,20 @@
+[project]
+name = "remedage-platform-api"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "alembic>=1.14",
+    "asyncpg>=0.30.0",
+    "fastapi[standard]>=0.165.0",
+    "pyjwt[crypto]>=2.10.1",
+    "psycopg[binary]>=3.2",
+    "python-dotenv>=1.0.0",
+    "sqlalchemy>=2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = ["pytest>=8.0"]

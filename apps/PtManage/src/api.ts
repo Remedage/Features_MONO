@@ -1,4 +1,6 @@
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8001"
+const PLATFORM_API = import.meta.env.VITE_PLATFORM_API_URL ?? "http://127.0.0.1:8003"
+let platformCsrfToken = ""
 
 // Shared client/server types for patient intake, care workflow, treatment, and sign-in.
 export type Stage = "reception" | "assessment" | "treatment" | "follow_up" | "completed"
@@ -15,18 +17,34 @@ export type Treatment = {
   treatment_plan: string | null; medications: string | null; response: string | null; notes: string | null
   created_at: string
 }
+export type MedDocsWorkflow = { id: string; title: string; description: string; version: number }
+export type MedDocsTemplate = {
+  id: string; title: string; category: string; description: string
+  sections: { key: string; title: string; fields: { key: string; title: string; type: string; columns?: string[]; row_labels?: string[] }[] }[]
+}
+export type ExpandedMedDocsWorkflow = {
+  workflow: MedDocsWorkflow & { steps: { template_type: "system" | "private"; template_id: string }[] }
+  templates: MedDocsTemplate[]
+}
+export type PatientDocument = {
+  id: string; patient_id: string; meddocs_flow_id: string; meddocs_flow_version: number
+  content_snapshot: Record<string, unknown>; status: "draft" | "final" | "archived"; version: number
+  created_by_user_id: string; updated_by_user_id: string; supersedes_id: string | null
+  archived_at: string | null; created_at: string; updated_at: string
+}
 export type PatientInput = Pick<Patient, "first_name" | "last_name"> & Partial<Omit<Patient, "id" | "first_name" | "last_name" | "workflow_stage" | "created_at" | "updated_at" | "reception_notes" | "assessment_notes" | "treatment_plan" | "follow_up_notes" | "completion_notes">>
 export type PatientScanFields = Partial<Pick<Patient, "first_name" | "last_name" | "date_of_birth" | "phone" | "email" | "address" | "emergency_contact" | "reason_for_visit" | "medical_history" | "allergies">>
 export type WorkflowInput = { stage?: Stage; reception_notes?: string; assessment_notes?: string; treatment_plan?: string; follow_up_notes?: string; completion_notes?: string }
 export type TreatmentInput = { treatment_date: string; diagnosis: string; procedures?: string; treatment_plan?: string; medications?: string; response?: string; notes?: string }
-export type AuthUser = { id: string; display_name: string; email: string; created_at: string }
+export type AuthUser = { id: string; display_name: string; email: string; created_at: string; can_write: boolean }
 export type AuthStatus = { setup_required: boolean; authenticated: boolean; user: AuthUser | null }
-export type AuthCredentials = { email: string; password: string }
-export type AuthSetupInput = AuthCredentials & { display_name: string }
 
 /** Sends JSON requests to the local API and raises errors for failed responses. */
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers)
+  if (init?.method && !["GET", "HEAD", "OPTIONS"].includes(init.method.toUpperCase()) && platformCsrfToken) {
+    headers.set("X-Platform-CSRF", platformCsrfToken)
+  }
   if (!(init?.body instanceof Blob) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json")
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -45,18 +63,35 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 /** API calls used by the sign-in page, dashboard, patient list, and patient record. */
 export const api = {
-  /** Checks first-admin setup and current browser-session status for AuthContext. */
-  authStatus: () => request<AuthStatus>("/api/auth/status"),
-  /** Redirects the browser into the API's Google sign-in flow from AuthPage. */
-  startGoogleSignIn: () => window.location.assign(`${API_BASE}/api/auth/google`),
-  /** Creates the workspace's first administrator from the AuthPage setup form. */
-  setupAccount: (data: AuthSetupInput) => request<AuthUser>("/api/auth/setup", { method: "POST", body: JSON.stringify(data) }),
-  /** Signs in a staff member from the AuthPage credentials form. */
-  login: (data: AuthCredentials) => request<AuthUser>("/api/auth/login", { method: "POST", body: JSON.stringify(data) }),
-  /** Ends the current browser session from the shared navigation. */
-  logout: () => request<{ message: string }>("/api/auth/logout", { method: "POST" }),
-  /** Loads the signed-in staff profile for protected pages. */
-  currentUser: () => request<AuthUser>("/api/auth/me"),
+  /** Loads the platform session and shares its CSRF token with feature requests. */
+  authStatus: async (): Promise<AuthStatus> => {
+    const response = await fetch(`${PLATFORM_API}/api/session`, { credentials: "include" })
+    if (!response.ok) return { setup_required: false, authenticated: false, user: null }
+    const session = await response.json() as {
+      csrf_token: string
+      user: { id: string; display_name: string; email: string; global_role: string }
+      active_hospital: { services: { service_code: string; role_code: string; is_enabled: boolean }[] } | null
+    }
+    platformCsrfToken = session.csrf_token
+    const service = session.active_hospital?.services.find((grant) => grant.service_code === "ptmanage" && grant.is_enabled)
+    const canWrite = session.user.global_role === "platform_superadmin" || service?.role_code === "doctor_nurse"
+    return {
+      setup_required: false,
+      authenticated: true,
+      user: { id: session.user.id, display_name: session.user.display_name, email: session.user.email, created_at: "", can_write: canWrite },
+    }
+  },
+  /** Ends the current browser session through the project portal. */
+  logout: async () => {
+    const response = await fetch(`${PLATFORM_API}/api/auth/logout`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "X-Platform-CSRF": platformCsrfToken },
+    })
+    if (!response.ok) throw new Error("Could not sign out through the project portal.")
+    platformCsrfToken = ""
+    return response.json() as Promise<{ message: string }>
+  },
   /** Lists or searches records for the dashboard totals and Patients page. */
   patients: (q = "") => request<Patient[]>(`/api/patients${q ? `?q=${encodeURIComponent(q)}` : ""}`),
   /** Loads a single record for the PatientRecord page. */
@@ -72,5 +107,13 @@ export const api = {
   /** Adds a treatment from the PatientRecord treatment-history form. */
   addTreatment: (id: string, data: TreatmentInput) => request<Treatment>(`/api/patients/${id}/treatments`, { method: "POST", body: JSON.stringify(data) }),
   /** Fetches the structured data used by the PatientRecord print summary. */
-  summary: (id: string) => request<{ patient: Patient; treatments: Treatment[]; generated_at: string }>(`/api/patients/${id}/summary`),
+  summary: (id: string) => request<{ patient: Patient; treatments: Treatment[]; documents: PatientDocument[]; generated_at: string }>(`/api/patients/${id}/summary`),
+  medDocsWorkflows: () => request<MedDocsWorkflow[]>("/api/meddocs/workflows"),
+  medDocsWorkflow: (id: string) => request<ExpandedMedDocsWorkflow>(`/api/meddocs/workflows/${encodeURIComponent(id)}`),
+  patientDocuments: (id: string) => request<PatientDocument[]>(`/api/patients/${encodeURIComponent(id)}/documents`),
+  createPatientDocument: (id: string, flowId: string, content: Record<string, unknown>) => request<PatientDocument>(`/api/patients/${encodeURIComponent(id)}/documents`, { method: "POST", body: JSON.stringify({ flow_id: flowId, content_snapshot: content }) }),
+  updatePatientDocument: (patientId: string, documentId: string, content: Record<string, unknown>) => request<PatientDocument>(`/api/patients/${encodeURIComponent(patientId)}/documents/${encodeURIComponent(documentId)}`, { method: "PATCH", body: JSON.stringify({ content_snapshot: content }) }),
+  finalizePatientDocument: (patientId: string, documentId: string) => request<PatientDocument>(`/api/patients/${encodeURIComponent(patientId)}/documents/${encodeURIComponent(documentId)}/finalize`, { method: "POST", body: "{}" }),
+  correctPatientDocument: (patientId: string, documentId: string, content: Record<string, unknown>) => request<PatientDocument>(`/api/patients/${encodeURIComponent(patientId)}/documents/${encodeURIComponent(documentId)}/corrections`, { method: "POST", body: JSON.stringify({ content_snapshot: content }) }),
+  archivePatientDocument: (patientId: string, documentId: string) => request<PatientDocument>(`/api/patients/${encodeURIComponent(patientId)}/documents/${encodeURIComponent(documentId)}/archive`, { method: "POST", body: "{}" }),
 }
