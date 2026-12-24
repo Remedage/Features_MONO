@@ -80,6 +80,8 @@ async function main() {
     { key: "ptManageApi", label: "PtManage API", project: "PtManage_api" },
     { key: "schedulerApi", label: "Scheduler API", project: "sched_api" },
     { key: "platformWeb", label: "Project portal", project: "platform_portal" },
+    { key: "creatorConsole", label: "Creator console", project: "creator_console" },
+    { key: "hospitalConsole", label: "Hospital console", project: "hospital_console" },
     { key: "medDocsWeb", label: "MedDocs", project: "MedDocs" },
     { key: "ptManageWeb", label: "PtManage", project: "PtManage" },
     { key: "schedulerWeb", label: "Scheduler", project: "sched" },
@@ -95,6 +97,8 @@ async function main() {
   for (const service of services) console.log(`  ${service.label}: ${service.url}`);
   console.log("  Identity provider: Auth0 (configured in apps/platform_api/.env)");
   console.log(`  Project portal: ${byKey.platformWeb.url}/`);
+  console.log(`  Creator console: ${byKey.creatorConsole.url}/`);
+  console.log(`  Hospital console: ${byKey.hospitalConsole.url}/`);
   console.log(`  Project portal API: ${byKey.platformApi.url}/`);
   console.log(`  Portal OIDC callback: ${byKey.platformApi.url}/auth/callback`);
   console.log("Press Ctrl+C to stop the services.\n");
@@ -105,7 +109,14 @@ async function main() {
     { key: "schedulerApi", corsKey: "FRONTEND_ORIGINS", webKey: "schedulerWeb" },
   ];
 
-  const webOrigins = [byKey.platformWeb.url, byKey.medDocsWeb.url, byKey.ptManageWeb.url, byKey.schedulerWeb.url].join(",");
+  const webOrigins = [
+    byKey.platformWeb.url,
+    byKey.creatorConsole.url,
+    byKey.hospitalConsole.url,
+    byKey.medDocsWeb.url,
+    byKey.ptManageWeb.url,
+    byKey.schedulerWeb.url,
+  ].join(",");
   const platformApi = byKey.platformApi;
   const platformDirectory = path.join(repositoryRoot, "apps", platformApi.project);
   const platformPython = path.join(
@@ -129,6 +140,7 @@ async function main() {
         PLATFORM_PTMANAGE_URL: byKey.ptManageWeb.url,
         PLATFORM_SCHEDULER_URL: byKey.schedulerWeb.url,
         PLATFORM_PORTAL_URL: byKey.platformWeb.url,
+        PLATFORM_HOSPITAL_CONSOLE_URL: byKey.hospitalConsole.url,
       },
     );
   }
@@ -169,6 +181,8 @@ async function main() {
 
   for (const [apiKey, webKey] of [
     ["platformApi", "platformWeb"],
+    ["platformApi", "creatorConsole"],
+    ["platformApi", "hospitalConsole"],
     ["medDocsApi", "medDocsWeb"],
     ["ptManageApi", "ptManageWeb"],
     ["schedulerApi", "schedulerWeb"],
@@ -190,6 +204,9 @@ async function main() {
       {
         ...(apiKey === "platformApi" ? { VITE_PLATFORM_API_URL: api.url } : { VITE_API_BASE_URL: api.url }),
         VITE_PLATFORM_API_URL: platformApi.url,
+        VITE_STAFF_PORTAL_URL: byKey.platformWeb.url,
+        VITE_CREATOR_CONSOLE_URL: byKey.creatorConsole.url,
+        VITE_HOSPITAL_CONSOLE_URL: byKey.hospitalConsole.url,
         DEVFRAME_DISABLE_INSTANCE_REGISTRY: "1",
       },
     );

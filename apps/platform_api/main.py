@@ -59,6 +59,8 @@ class HospitalCreate(BaseModel):
     name: str = Field(min_length=2, max_length=160)
     slug: str = Field(min_length=2, max_length=80, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
     enabled_services: list[str] = Field(default_factory=lambda: sorted(SERVICE_CODES))
+    admin_email: str | None = Field(default=None, max_length=320, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+    admin_display_name: str | None = Field(default=None, max_length=160)
 
 
 class ActiveHospitalUpdate(BaseModel):
@@ -72,13 +74,30 @@ class ServiceGrantUpdate(BaseModel):
     role_code: str
 
 
-class PlatformUserInvite(BaseModel):
+class HospitalServiceGrantUpdate(BaseModel):
+    user_id: UUID
+    service_code: str
+    role_code: str
+
+
+class HospitalStaffInvite(BaseModel):
     email: str = Field(min_length=5, max_length=320, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
     display_name: str = Field(min_length=2, max_length=160)
 
 
+class PlatformUserInvite(BaseModel):
+    email: str = Field(min_length=5, max_length=320, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+    display_name: str = Field(min_length=2, max_length=160)
+    hospital_id: UUID | None = None
+    is_hospital_admin: bool = False
+
+
 class HospitalServiceUpdate(BaseModel):
     is_enabled: bool
+
+
+class HospitalActiveUpdate(BaseModel):
+    is_active: bool
 
 
 class SessionIntrospection(BaseModel):
@@ -164,7 +183,7 @@ def _clear_cookie(response: Response, name: str, path: str = "/") -> None:
 
 async def _write_audit(
     *,
-    actor_user_id: UUID,
+    actor_user_id: UUID | None,
     action_code: str,
     resource_type: str,
     resource_id: UUID | None = None,
@@ -238,6 +257,27 @@ async def _require_superadmin(request: Request, csrf_token: str | None = None) -
     if csrf_token is not None:
         _require_csrf(session, csrf_token)
     return session
+
+
+async def _require_hospital_admin(request: Request, csrf_token: str | None = None) -> tuple[dict, dict]:
+    """Return (session, hospital) when the user administers their active hospital."""
+    session = await _require_session(request)
+    row = await db.pool().fetchrow(
+        """
+        SELECT h.id, h.name, h.slug, h.is_active
+        FROM hospital_memberships AS m
+        JOIN hospitals AS h ON h.id = m.hospital_id
+        WHERE m.user_id = $1 AND m.is_active AND m.is_admin AND h.is_active
+        ORDER BY m.created_at, m.id
+        LIMIT 1
+        """,
+        session["user_id"],
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Hospital administrator access is required.")
+    if csrf_token is not None:
+        _require_csrf(session, csrf_token)
+    return session, dict(row)
 
 
 async def _session_hospitals(session: dict) -> list[dict]:
@@ -360,28 +400,50 @@ async def create_local_dev_session(request: Request) -> JSONResponse:
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found.")
 
+    target_user_id: UUID | None = None
+    raw_body = await request.body()
+    if raw_body:
+        try:
+            payload = json.loads(raw_body)
+        except json.JSONDecodeError as error:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid request body.") from error
+        candidate = payload.get("user_id") if isinstance(payload, dict) else None
+        if candidate:
+            try:
+                target_user_id = UUID(str(candidate))
+            except ValueError as error:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid user_id.") from error
+
     pool = db.pool()
     now = _utc_now()
     raw_session = secrets.token_urlsafe(48)
     csrf_token = secrets.token_urlsafe(32)
     async with pool.acquire() as connection:
         async with connection.transaction():
-            user = await connection.fetchrow(
-                """
-                INSERT INTO platform_users
-                    (oidc_issuer, oidc_subject, email, email_verified, display_name, global_role)
-                VALUES ('urn:remedage:local-development', 'local-superadmin', $1, TRUE, 'Local Development Admin', 'platform_superadmin')
-                ON CONFLICT (oidc_issuer, oidc_subject) DO UPDATE SET
-                    email = EXCLUDED.email,
-                    email_verified = TRUE,
-                    display_name = EXCLUDED.display_name,
-                    global_role = 'platform_superadmin',
-                    is_active = TRUE,
-                    updated_at = now()
-                RETURNING id
-                """,
-                settings.PLATFORM_DEV_AUTH_EMAIL,
-            )
+            if target_user_id is not None:
+                user = await connection.fetchrow(
+                    "SELECT id FROM platform_users WHERE id = $1 AND is_active",
+                    target_user_id,
+                )
+                if user is None:
+                    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+            else:
+                user = await connection.fetchrow(
+                    """
+                    INSERT INTO platform_users
+                        (oidc_issuer, oidc_subject, email, email_verified, display_name, global_role)
+                    VALUES ('urn:remedage:local-development', 'local-superadmin', $1, TRUE, 'Local Development Admin', 'platform_superadmin')
+                    ON CONFLICT (oidc_issuer, oidc_subject) DO UPDATE SET
+                        email = EXCLUDED.email,
+                        email_verified = TRUE,
+                        display_name = EXCLUDED.display_name,
+                        global_role = 'platform_superadmin',
+                        is_active = TRUE,
+                        updated_at = now()
+                    RETURNING id
+                    """,
+                    settings.PLATFORM_DEV_AUTH_EMAIL,
+                )
             await connection.execute(
                 "UPDATE platform_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
                 user["id"],
@@ -415,6 +477,88 @@ async def create_local_dev_session(request: Request) -> JSONResponse:
         int(timedelta(hours=settings.SESSION_ABSOLUTE_HOURS).total_seconds()),
     )
     return response
+
+
+@app.post("/api/dev/users", include_in_schema=False, status_code=status.HTTP_201_CREATED)
+async def create_local_dev_user(request: Request) -> dict:
+    """Create a local-development staff account without an Auth0 round-trip.
+
+    Development builds only: the account uses the local-development issuer so it
+    can sign in through /api/dev/local-session impersonation.
+    """
+    if (
+        settings.PLATFORM_ENV != "development"
+        or not settings.PLATFORM_DEV_AUTH_BYPASS
+        or not _request_is_loopback(request)
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found.")
+    try:
+        payload = await request.json()
+    except json.JSONDecodeError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid request body.") from error
+    email = str(payload.get("email", "")).strip().casefold()
+    display_name = str(payload.get("display_name", "")).strip()
+    hospital_id_raw = str(payload.get("hospital_id", "")).strip()
+    is_admin = bool(payload.get("is_admin"))
+    if not email or "@" not in email or not display_name:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Email and display name are required.")
+    subject = "local-" + hashlib.sha256(email.encode("utf-8")).hexdigest()[:24]
+    pool = db.pool()
+    async with pool.acquire() as connection:
+        async with connection.transaction():
+            row = await connection.fetchrow(
+                """
+                INSERT INTO platform_users (oidc_issuer, oidc_subject, email, email_verified, display_name, global_role)
+                VALUES ('urn:remedage:local-development', $1, $2, TRUE, $3, 'user')
+                ON CONFLICT (oidc_issuer, oidc_subject) DO UPDATE SET
+                    email = EXCLUDED.email,
+                    display_name = EXCLUDED.display_name,
+                    is_active = TRUE,
+                    updated_at = now()
+                RETURNING id, email, display_name, global_role, is_active
+                """,
+                subject,
+                email,
+                display_name,
+            )
+            if hospital_id_raw:
+                try:
+                    hospital_uuid = UUID(hospital_id_raw)
+                except ValueError as error:
+                    raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid hospital_id.") from error
+                if is_admin:
+                    admin_taken = await connection.fetchval(
+        """
+        SELECT EXISTS(
+            SELECT 1 FROM hospital_memberships
+            WHERE hospital_id = $1 AND is_active AND is_admin AND user_id <> $2
+        )
+        """,
+                        hospital_uuid,
+                        row["id"],
+                    )
+                    if admin_taken:
+                        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This hospital already has an administrator.")
+                await connection.execute(
+                    """
+                    INSERT INTO hospital_memberships (hospital_id, user_id, is_admin, created_by_user_id)
+                    VALUES ($1, $2, $3, $2)
+                    ON CONFLICT (hospital_id, user_id) DO UPDATE SET
+                        is_active = TRUE,
+                        is_admin = EXCLUDED.is_admin
+                    """,
+                    hospital_uuid,
+                    row["id"],
+                    is_admin,
+                )
+    await _write_audit(
+        actor_user_id=None,
+        action_code="local_dev_user_created",
+        resource_type="platform_user",
+        resource_id=row["id"],
+        details={"email": email},
+    )
+    return {**dict(row), "id": str(row["id"])}
 
 
 def _safe_return_to(candidate: str | None) -> str:
@@ -457,6 +601,85 @@ async def login(request: Request) -> RedirectResponse:
     response = RedirectResponse(f"{settings.auth0_origin()}/authorize?{urllib.parse.urlencode(parameters)}")
     _session_cookie(response, settings.SESSION_STATE_COOKIE, state, settings.SESSION_STATE_TTL_SECONDS, "/auth")
     return response
+
+
+async def _accept_pending_invitations(connection, user_id, email: str) -> None:
+    """Accept the oldest pending invitation for this email and apply any hospital binding.
+
+    Runs inside the caller's transaction. Safe to call repeatedly: once an
+    invitation is accepted it no longer matches the pending filter.
+    """
+    invitation = await connection.fetchrow(
+        """
+        UPDATE platform_invitations
+        SET status = 'accepted', accepted_by_user_id = $2
+        WHERE lower(email) = lower($1) AND status = 'pending' AND expires_at > now()
+        RETURNING id, created_by_user_id, hospital_id, is_hospital_admin
+        """,
+        email,
+        user_id,
+    )
+    if invitation is None:
+        return
+    await connection.execute(
+        """
+        INSERT INTO platform_audit_events
+            (actor_user_id, hospital_id, action_code, resource_type, resource_id, details)
+        VALUES ($1, $2, 'invitation_accepted', 'platform_invitation', $3, '{}'::jsonb)
+        """,
+        user_id,
+        invitation["hospital_id"],
+        invitation["id"],
+    )
+    if invitation["hospital_id"] is None:
+        return
+    other_membership = await connection.fetchval(
+        """
+        SELECT EXISTS(
+            SELECT 1 FROM hospital_memberships
+            WHERE user_id = $1 AND is_active AND hospital_id <> $2
+        )
+        """,
+        user_id,
+        invitation["hospital_id"],
+    )
+    admin_conflict = invitation["is_hospital_admin"] and await connection.fetchval(
+        """
+        SELECT EXISTS(
+            SELECT 1 FROM hospital_memberships
+            WHERE hospital_id = $1 AND is_active AND is_admin AND user_id <> $2
+        )
+        """,
+        invitation["hospital_id"],
+        user_id,
+    )
+    if other_membership or admin_conflict:
+        await connection.execute(
+            """
+            INSERT INTO platform_audit_events
+                (actor_user_id, hospital_id, action_code, resource_type, resource_id, details)
+            VALUES ($1, $2, 'hospital_assignment_skipped', 'hospital_membership', $3, $4::jsonb)
+            """,
+            user_id,
+            invitation["hospital_id"],
+            user_id,
+            json.dumps({"reason": "existing_membership" if other_membership else "admin_slot_taken"}),
+        )
+        return
+    await connection.execute(
+        """
+        INSERT INTO hospital_memberships
+            (hospital_id, user_id, is_admin, created_by_user_id)
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (hospital_id, user_id) DO UPDATE SET
+            is_active = TRUE,
+            is_admin = EXCLUDED.is_admin
+        """,
+        invitation["hospital_id"],
+        user_id,
+        invitation["is_hospital_admin"],
+        invitation["created_by_user_id"],
+    )
 
 
 @app.get("/auth/callback")
@@ -559,26 +782,7 @@ async def oidc_callback(request: Request) -> RedirectResponse:
                     user["id"],
                 )
             if email and email_verified:
-                invitation = await connection.fetchrow(
-                    """
-                    UPDATE platform_invitations
-                    SET status = 'accepted', accepted_by_user_id = $2
-                    WHERE lower(email) = lower($1) AND status = 'pending' AND expires_at > now()
-                    RETURNING id, created_by_user_id
-                    """,
-                    email,
-                    user["id"],
-                )
-                if invitation is not None:
-                    await connection.execute(
-                        """
-                        INSERT INTO platform_audit_events
-                            (actor_user_id, action_code, resource_type, resource_id, details)
-                        VALUES ($1, 'invitation_accepted', 'platform_invitation', $2, '{}'::jsonb)
-                        """,
-                        user["id"],
-                        invitation["id"],
-                    )
+                await _accept_pending_invitations(connection, user["id"], email)
             raw_session = secrets.token_urlsafe(48)
             csrf_token = secrets.token_urlsafe(32)
             now = _utc_now()
@@ -609,6 +813,10 @@ async def oidc_callback(request: Request) -> RedirectResponse:
 @app.get("/api/session")
 async def read_session(request: Request) -> dict:
     session = await _require_session(request)
+    if session["email"] and session["email_verified"]:
+        async with db.pool().acquire() as connection:
+            async with connection.transaction():
+                await _accept_pending_invitations(connection, session["user_id"], session["email"])
     hospitals = await _session_hospitals(session)
     active = await _resolve_active_hospital(session)
     active_services = next(
@@ -616,6 +824,17 @@ async def read_session(request: Request) -> dict:
         [],
     )
     csrf_token = session["csrf_token"]
+    hospital_admin = await db.pool().fetchrow(
+        """
+        SELECT h.id, h.name, h.slug, h.is_active
+        FROM hospital_memberships AS m
+        JOIN hospitals AS h ON h.id = m.hospital_id
+        WHERE m.user_id = $1 AND m.is_active AND m.is_admin AND h.is_active
+        ORDER BY m.created_at, m.id
+        LIMIT 1
+        """,
+        session["user_id"],
+    )
     return {
         "user": {
             "id": str(session["user_id"]),
@@ -632,6 +851,13 @@ async def read_session(request: Request) -> dict:
         "hospitals": hospitals,
         "services": settings.SERVICE_URLS,
         "portal_url": settings.PORTAL_URL or None,
+        "hospital_console_url": settings.HOSPITAL_CONSOLE_URL or None,
+        "dev_console_url": settings.DEV_CONSOLE_URL or None,
+        "hospital_admin": (
+            {"id": str(hospital_admin["id"]), "name": hospital_admin["name"], "slug": hospital_admin["slug"]}
+            if hospital_admin else None
+        ),
+        "dev_tools": settings.PLATFORM_ENV == "development" and settings.PLATFORM_DEV_AUTH_BYPASS,
         "session_expires_at": session["expires_at"].isoformat(),
     }
 
@@ -742,11 +968,40 @@ async def create_hospital(
                     hospital["id"],
                     json.dumps({"enabled_services": body.enabled_services}),
                 )
+                admin_invitation = None
+                if body.admin_email:
+                    admin_invitation = await connection.fetchrow(
+                        """
+                        INSERT INTO platform_invitations
+                            (email, display_name, hospital_id, is_hospital_admin, created_by_user_id, expires_at)
+                        VALUES ($1, $2, $3, TRUE, $4, now() + interval '7 days')
+                        RETURNING id
+                        """,
+                        body.admin_email.strip().casefold(),
+                        (body.admin_display_name or body.admin_email).strip(),
+                        hospital["id"],
+                        session["user_id"],
+                    )
+                    await connection.execute(
+                        """
+                        INSERT INTO platform_audit_events
+                            (actor_user_id, hospital_id, action_code, resource_type, resource_id, details)
+                        VALUES ($1, $2, 'hospital_admin_invited', 'platform_invitation', $3, '{}'::jsonb)
+                        """,
+                        session["user_id"],
+                        hospital["id"],
+                        admin_invitation["id"],
+                    )
     except Exception as error:
         if "unique" in str(error).lower() or "duplicate" in str(error).lower():
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Hospital slug already exists.") from error
         raise
-    return {**dict(hospital), "id": str(hospital["id"]), "services": body.enabled_services}
+    return {
+        **dict(hospital),
+        "id": str(hospital["id"]),
+        "services": body.enabled_services,
+        "admin_invited": bool(body.admin_email),
+    }
 
 
 @app.put("/api/admin/hospitals/{hospital_id}/services/{service_code}")
@@ -783,6 +1038,32 @@ async def set_hospital_service(
         details={"service_code": service_code, "enabled": body.is_enabled},
     )
     return {"hospital_id": str(row["hospital_id"]), "service_code": row["service_code"], "is_enabled": row["is_enabled"]}
+
+
+@app.put("/api/admin/hospitals/{hospital_id}/active")
+async def set_hospital_active(
+    request: Request,
+    hospital_id: UUID,
+    body: HospitalActiveUpdate,
+    x_platform_csrf: Annotated[str | None, Header()] = None,
+) -> dict:
+    session = await _require_superadmin(request, x_platform_csrf)
+    row = await db.pool().fetchrow(
+        "UPDATE hospitals SET is_active = $2, updated_at = now() WHERE id = $1 RETURNING id, is_active",
+        hospital_id,
+        body.is_active,
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Hospital not found.")
+    await _write_audit(
+        actor_user_id=session["user_id"],
+        hospital_id=hospital_id,
+        action_code="hospital_activation_changed",
+        resource_type="hospital",
+        resource_id=hospital_id,
+        details={"is_active": body.is_active},
+    )
+    return {"id": str(row["id"]), "is_active": row["is_active"]}
 
 
 @app.get("/api/admin/users")
@@ -909,6 +1190,20 @@ async def grant_service(
             )
             if enabled is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Hospital service is not configured.")
+            other_hospital = await connection.fetchval(
+                """
+                SELECT h.name FROM hospital_memberships AS m
+                JOIN hospitals AS h ON h.id = m.hospital_id
+                WHERE m.user_id = $1 AND m.is_active AND m.hospital_id <> $2
+                """,
+                body.user_id,
+                body.hospital_id,
+            )
+            if other_hospital is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"This user already belongs to {other_hospital}. Remove that hospital membership before assigning another hospital.",
+                )
             await connection.execute(
                 """
                 INSERT INTO hospital_memberships (hospital_id, user_id, created_by_user_id)
@@ -971,6 +1266,364 @@ async def revoke_service(
         resource_id=grant_id,
         details={"service_code": row["service_code"]},
     )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.delete("/api/admin/memberships/{hospital_id}/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def deactivate_membership(
+    request: Request,
+    hospital_id: UUID,
+    user_id: UUID,
+    x_platform_csrf: Annotated[str | None, Header()] = None,
+) -> Response:
+    session = await _require_superadmin(request, x_platform_csrf)
+    pool = db.pool()
+    async with pool.acquire() as connection:
+        async with connection.transaction():
+            row = await connection.fetchrow(
+                """
+                UPDATE hospital_memberships SET is_active = FALSE
+                WHERE hospital_id = $1 AND user_id = $2 AND is_active
+                RETURNING user_id
+                """,
+                hospital_id,
+                user_id,
+            )
+            if row is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Active hospital membership not found.")
+            await connection.execute(
+                "UPDATE service_grants SET is_enabled = FALSE, updated_at = now() WHERE hospital_id = $1 AND user_id = $2",
+                hospital_id,
+                user_id,
+            )
+            await connection.execute(
+                "UPDATE platform_sessions SET active_hospital_id = NULL WHERE user_id = $1 AND active_hospital_id = $2",
+                user_id,
+                hospital_id,
+            )
+            await connection.execute(
+                """
+                INSERT INTO platform_audit_events
+                    (actor_user_id, hospital_id, action_code, resource_type, resource_id, details)
+                VALUES ($1, $2, 'membership_deactivated', 'hospital_membership', $3, $4::jsonb)
+                """,
+                session["user_id"],
+                hospital_id,
+                user_id,
+                json.dumps({"removed_user_id": str(user_id)}),
+            )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.get("/api/hospital/context")
+async def hospital_context(request: Request) -> dict:
+    session, hospital = await _require_hospital_admin(request)
+    services = await db.pool().fetch(
+        "SELECT service_code, is_enabled FROM hospital_services WHERE hospital_id = $1 ORDER BY service_code",
+        hospital["id"],
+    )
+    return {
+        "id": str(hospital["id"]),
+        "name": hospital["name"],
+        "slug": hospital["slug"],
+        "is_active": bool(hospital["is_active"]),
+        "services": [{"service_code": row["service_code"], "is_enabled": row["is_enabled"]} for row in services],
+    }
+
+
+@app.get("/api/hospital/users")
+async def hospital_users(request: Request) -> list[dict]:
+    session, hospital = await _require_hospital_admin(request)
+    rows = await db.pool().fetch(
+        """
+        SELECT u.id, u.email, u.email_verified, u.display_name, u.global_role, u.is_active,
+               m.is_admin AS membership_admin, m.is_active AS membership_active,
+               g.id AS grant_id, g.service_code, g.role_code, g.is_enabled AS grant_enabled
+        FROM hospital_memberships AS m
+        JOIN platform_users AS u ON u.id = m.user_id
+        LEFT JOIN service_grants AS g ON g.user_id = u.id AND g.hospital_id = m.hospital_id
+        WHERE m.hospital_id = $1
+        ORDER BY lower(u.display_name), u.id, g.service_code
+        """,
+        hospital["id"],
+    )
+    users: dict[str, dict] = {}
+    for row in rows:
+        user_id = str(row["id"])
+        user = users.setdefault(
+            user_id,
+            {
+                "id": user_id,
+                "email": row["email"],
+                "email_verified": row["email_verified"],
+                "display_name": row["display_name"],
+                "global_role": row["global_role"],
+                "is_active": row["is_active"],
+                "membership": {"is_admin": row["membership_admin"], "is_active": row["membership_active"]},
+                "grants": [],
+            },
+        )
+        if row["grant_id"] is not None:
+            user["grants"].append(
+                {
+                    "id": str(row["grant_id"]),
+                    "service_code": row["service_code"],
+                    "role_code": row["role_code"],
+                    "is_enabled": row["grant_enabled"],
+                }
+            )
+    return list(users.values())
+
+
+@app.get("/api/hospital/invitations")
+async def hospital_invitations(request: Request) -> list[dict]:
+    session, hospital = await _require_hospital_admin(request)
+    rows = await db.pool().fetch(
+        """
+        SELECT i.id, i.email, i.display_name, i.status, i.created_at, i.expires_at,
+               creator.display_name AS created_by
+        FROM platform_invitations AS i
+        JOIN platform_users AS creator ON creator.id = i.created_by_user_id
+        WHERE i.hospital_id = $1 AND i.status = 'pending' AND i.expires_at > now()
+        ORDER BY i.created_at DESC, i.id
+        """,
+        hospital["id"],
+    )
+    return [{**dict(row), "id": str(row["id"])} for row in rows]
+
+
+@app.post("/api/hospital/invitations", status_code=status.HTTP_201_CREATED)
+async def invite_hospital_staff(
+    request: Request,
+    body: HospitalStaffInvite,
+    x_platform_csrf: Annotated[str | None, Header()] = None,
+) -> dict:
+    session, hospital = await _require_hospital_admin(request, x_platform_csrf)
+    email = body.email.strip().casefold()
+    existing_invitation = await db.pool().fetchval(
+        """
+        SELECT EXISTS(
+            SELECT 1 FROM platform_invitations
+            WHERE lower(email) = $1 AND status = 'pending' AND expires_at > now()
+        )
+        """,
+        email,
+    )
+    if existing_invitation:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A pending invitation already exists for this email.")
+    row = await db.pool().fetchrow(
+        """
+        INSERT INTO platform_invitations (email, display_name, hospital_id, created_by_user_id, expires_at)
+        VALUES ($1, $2, $3, $4, now() + interval '7 days')
+        RETURNING id, email, display_name, status, expires_at
+        """,
+        email,
+        body.display_name.strip(),
+        hospital["id"],
+        session["user_id"],
+    )
+    await _write_audit(
+        actor_user_id=session["user_id"],
+        hospital_id=hospital["id"],
+        action_code="hospital_staff_invited",
+        resource_type="platform_invitation",
+        resource_id=row["id"],
+        details={"identity_provider": "auth0"},
+    )
+    return {
+        **dict(row),
+        "id": str(row["id"]),
+        "message": "Invitation recorded. The staff member joins this hospital automatically when they sign in with this verified email.",
+    }
+
+
+@app.put("/api/hospital/services/{service_code}")
+async def set_hospital_service_scoped(
+    request: Request,
+    service_code: str,
+    body: HospitalServiceUpdate,
+    x_platform_csrf: Annotated[str | None, Header()] = None,
+) -> dict:
+    session, hospital = await _require_hospital_admin(request, x_platform_csrf)
+    if service_code not in SERVICE_CODES:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown service.")
+    row = await db.pool().fetchrow(
+        """
+        INSERT INTO hospital_services (hospital_id, service_code, is_enabled, updated_by_user_id)
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (hospital_id, service_code) DO UPDATE SET
+            is_enabled = EXCLUDED.is_enabled,
+            updated_by_user_id = EXCLUDED.updated_by_user_id,
+            updated_at = now()
+        RETURNING hospital_id, service_code, is_enabled
+        """,
+        hospital["id"],
+        service_code,
+        body.is_enabled,
+        session["user_id"],
+    )
+    await _write_audit(
+        actor_user_id=session["user_id"],
+        hospital_id=hospital["id"],
+        action_code="hospital_service_changed",
+        resource_type="hospital_service",
+        details={"service_code": service_code, "enabled": body.is_enabled},
+    )
+    return {"hospital_id": str(row["hospital_id"]), "service_code": row["service_code"], "is_enabled": row["is_enabled"]}
+
+
+@app.post("/api/hospital/service-grants", status_code=status.HTTP_200_OK)
+async def grant_hospital_service(
+    request: Request,
+    body: HospitalServiceGrantUpdate,
+    x_platform_csrf: Annotated[str | None, Header()] = None,
+) -> dict:
+    session, hospital = await _require_hospital_admin(request, x_platform_csrf)
+    if body.service_code not in SERVICE_CODES or body.role_code not in ROLE_CODES:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unknown service or role.")
+    pool = db.pool()
+    async with pool.acquire() as connection:
+        async with connection.transaction():
+            enabled = await connection.fetchval(
+                "SELECT is_enabled FROM hospital_services WHERE hospital_id = $1 AND service_code = $2",
+                hospital["id"],
+                body.service_code,
+            )
+            if enabled is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Hospital service is not configured.")
+            other_hospital = await connection.fetchval(
+                """
+                SELECT h.name FROM hospital_memberships AS m
+                JOIN hospitals AS h ON h.id = m.hospital_id
+                WHERE m.user_id = $1 AND m.is_active AND m.hospital_id <> $2
+                """,
+                body.user_id,
+                hospital["id"],
+            )
+            if other_hospital is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"This user already belongs to {other_hospital}.",
+                )
+            await connection.execute(
+                """
+                INSERT INTO hospital_memberships (hospital_id, user_id, created_by_user_id)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (hospital_id, user_id) DO UPDATE SET is_active = TRUE
+                """,
+                hospital["id"],
+                body.user_id,
+                session["user_id"],
+            )
+            grant = await connection.fetchrow(
+                """
+                INSERT INTO service_grants (hospital_id, user_id, service_code, role_code, granted_by_user_id)
+                VALUES ($1, $2, $3, $4, $5)
+                ON CONFLICT (hospital_id, user_id, service_code) DO UPDATE SET
+                    role_code = EXCLUDED.role_code,
+                    is_enabled = TRUE,
+                    granted_by_user_id = EXCLUDED.granted_by_user_id,
+                    updated_at = now()
+                RETURNING id, hospital_id, user_id, service_code, role_code, is_enabled
+                """,
+                hospital["id"],
+                body.user_id,
+                body.service_code,
+                body.role_code,
+                session["user_id"],
+            )
+            await connection.execute(
+                """
+                INSERT INTO platform_audit_events
+                    (actor_user_id, hospital_id, action_code, resource_type, resource_id, details)
+                VALUES ($1, $2, 'service_granted', 'service_grant', $3, $4::jsonb)
+                """,
+                session["user_id"],
+                hospital["id"],
+                grant["id"],
+                json.dumps({"service_code": body.service_code, "role_code": body.role_code}),
+            )
+    return {**dict(grant), "id": str(grant["id"]), "hospital_id": str(grant["hospital_id"]), "user_id": str(grant["user_id"])}
+
+
+@app.delete("/api/hospital/service-grants/{grant_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def revoke_hospital_service(
+    request: Request,
+    grant_id: UUID,
+    x_platform_csrf: Annotated[str | None, Header()] = None,
+) -> Response:
+    session, hospital = await _require_hospital_admin(request, x_platform_csrf)
+    row = await db.pool().fetchrow(
+        """
+        UPDATE service_grants SET is_enabled = FALSE, updated_at = now()
+        WHERE id = $1 AND hospital_id = $2
+        RETURNING hospital_id, service_code
+        """,
+        grant_id,
+        hospital["id"],
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Service grant not found.")
+    await _write_audit(
+        actor_user_id=session["user_id"],
+        hospital_id=hospital["id"],
+        action_code="service_revoked",
+        resource_type="service_grant",
+        resource_id=grant_id,
+        details={"service_code": row["service_code"]},
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.delete("/api/hospital/memberships/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def deactivate_hospital_membership(
+    request: Request,
+    user_id: UUID,
+    x_platform_csrf: Annotated[str | None, Header()] = None,
+) -> Response:
+    session, hospital = await _require_hospital_admin(request, x_platform_csrf)
+    pool = db.pool()
+    async with pool.acquire() as connection:
+        async with connection.transaction():
+            target = await connection.fetchrow(
+                """
+                SELECT is_admin FROM hospital_memberships
+                WHERE hospital_id = $1 AND user_id = $2 AND is_active
+                FOR UPDATE
+                """,
+                hospital["id"],
+                user_id,
+            )
+            if target is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Active hospital membership not found.")
+            if target["is_admin"]:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The hospital administrator cannot be removed.")
+            await connection.execute(
+                "UPDATE hospital_memberships SET is_active = FALSE WHERE hospital_id = $1 AND user_id = $2",
+                hospital["id"],
+                user_id,
+            )
+            await connection.execute(
+                "UPDATE service_grants SET is_enabled = FALSE, updated_at = now() WHERE hospital_id = $1 AND user_id = $2",
+                hospital["id"],
+                user_id,
+            )
+            await connection.execute(
+                "UPDATE platform_sessions SET active_hospital_id = NULL WHERE user_id = $1 AND active_hospital_id = $2",
+                user_id,
+                hospital["id"],
+            )
+            await connection.execute(
+                """
+                INSERT INTO platform_audit_events
+                    (actor_user_id, hospital_id, action_code, resource_type, resource_id, details)
+                VALUES ($1, $2, 'membership_deactivated', 'hospital_membership', $3, $4::jsonb)
+                """,
+                session["user_id"],
+                hospital["id"],
+                user_id,
+                json.dumps({"removed_user_id": str(user_id)}),
+            )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

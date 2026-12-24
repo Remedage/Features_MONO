@@ -7,6 +7,8 @@
 /* Map design tokens to Tailwind utilities shared by authentication and patient pages. */
 @theme inline {
   --color-background: var(--background);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
   --color-foreground: var(--foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);

@@ -38,6 +38,8 @@ SERVICE_URLS = {
     "scheduler": os.getenv("PLATFORM_SCHEDULER_URL", "").strip(),
 }
 PORTAL_URL = os.getenv("PLATFORM_PORTAL_URL", "").strip().rstrip("/")
+HOSPITAL_CONSOLE_URL = os.getenv("PLATFORM_HOSPITAL_CONSOLE_URL", "").strip().rstrip("/")
+DEV_CONSOLE_URL = os.getenv("PLATFORM_DEV_CONSOLE_URL", HOSPITAL_CONSOLE_URL).strip().rstrip("/")
 ALLOWED_ORIGINS = [origin.strip().rstrip("/") for origin in os.getenv("PLATFORM_ALLOWED_ORIGINS", "").split(",") if origin.strip()]
 
 

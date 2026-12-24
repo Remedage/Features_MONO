@@ -9,7 +9,7 @@ export function PortalShell({ children }: PortalShellProps) {
     <div className="page-shell">
       <header className="topbar">
         <a className="brand" href="/" aria-label="Remedage portal home">Remedage<span>.</span></a>
-        <span className="topbar-label">Project portal</span>
+        <span className="topbar-label">Staff portal</span>
       </header>
       <main className="main-content">{children}</main>
       <footer className="footer">One sign-in for your permitted Remedage services</footer>

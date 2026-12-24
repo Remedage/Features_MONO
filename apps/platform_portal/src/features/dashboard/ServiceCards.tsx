@@ -24,7 +24,7 @@ export function ServiceCards({ session }: ServiceCardsProps) {
     return <div className="empty">Choose a hospital to see its available services.</div>
   }
   if (enabledServices.length === 0) {
-    return <div className="empty">No services are assigned for this hospital yet. Contact the platform superadmin.</div>
+    return <div className="empty">No services are assigned to your account yet. Contact your hospital administrator.</div>
   }
 
   return (

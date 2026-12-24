@@ -1,11 +1,4 @@
-import type {
-  Hospital,
-  Invitation,
-  PlatformUser,
-  PortalSession,
-  RoleCode,
-  ServiceCode,
-} from "../types/platform"
+import type { PortalSession } from "../types/platform"
 
 const apiBaseUrl = (import.meta.env.VITE_PLATFORM_API_URL ?? "").replace(/\/$/, "")
 
@@ -47,38 +40,9 @@ function jsonBody(value: unknown): string {
 
 export const platformApi = {
   getSession: () => request<PortalSession>("/api/session"),
-  getHospitals: () => request<Hospital[]>("/api/admin/hospitals"),
-  getUsers: () => request<PlatformUser[]>("/api/admin/users"),
-  getInvitations: () => request<Invitation[]>("/api/admin/invitations"),
-  createLocalDevSession: () => request<{ active: boolean; mode: string }>("/api/dev/local-session", { method: "POST" }),
   setActiveHospital: (hospitalId: string, csrfToken: string) => request<{ id: string; name: string }>(
     "/api/session/active-hospital",
     { method: "POST", body: jsonBody({ hospital_id: hospitalId }) },
-    csrfToken,
-  ),
-  createHospital: (input: { name: string; slug: string; enabled_services: ServiceCode[] }, csrfToken: string) => request<Hospital>(
-    "/api/admin/hospitals",
-    { method: "POST", body: jsonBody(input) },
-    csrfToken,
-  ),
-  updateHospitalService: (hospitalId: string, serviceCode: ServiceCode, isEnabled: boolean, csrfToken: string) => request<unknown>(
-    `/api/admin/hospitals/${hospitalId}/services/${serviceCode}`,
-    { method: "PUT", body: jsonBody({ is_enabled: isEnabled }) },
-    csrfToken,
-  ),
-  inviteUser: (input: { email: string; display_name: string }, csrfToken: string) => request<Invitation & { message: string }>(
-    "/api/admin/users",
-    { method: "POST", body: jsonBody(input) },
-    csrfToken,
-  ),
-  grantService: (input: { hospital_id: string; user_id: string; service_code: ServiceCode; role_code: RoleCode }, csrfToken: string) => request<unknown>(
-    "/api/admin/service-grants",
-    { method: "POST", body: jsonBody(input) },
-    csrfToken,
-  ),
-  revokeService: (grantId: string, csrfToken: string) => request<null>(
-    `/api/admin/service-grants/${grantId}`,
-    { method: "DELETE" },
     csrfToken,
   ),
   logout: (csrfToken: string) => request<{ logout_url: string }>(

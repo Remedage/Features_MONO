@@ -6,6 +6,8 @@
 
 @theme inline {
   --color-background: var(--background);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
   --color-foreground: var(--foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
@@ -71,6 +73,9 @@ h2 { margin-bottom: 8px; font-size: 19px; }
 .button.small { min-height: 34px; padding: 6px 10px; font-size: 12px; }
 .login-button { min-width: 130px; margin-top: 22px; }
 .dev-login-button { display: flex; width: fit-content; margin: 12px auto 0; }
+.login-links { display: flex; flex-direction: column; gap: 6px; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
+.login-links a { color: var(--brand); font-size: 13px; font-weight: 600; text-decoration: none; }
+.login-links a:hover { text-decoration: underline; }
 .dashboard-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 26px; }
 .heading-actions { display: flex; align-items: center; gap: 10px; }
 .heading-actions select { min-width: 190px; }
