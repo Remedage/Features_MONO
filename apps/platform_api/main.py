@@ -631,6 +631,7 @@ async def read_session(request: Request) -> dict:
         ),
         "hospitals": hospitals,
         "services": settings.SERVICE_URLS,
+        "portal_url": settings.PORTAL_URL or None,
         "session_expires_at": session["expires_at"].isoformat(),
     }
 

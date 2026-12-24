@@ -102,7 +102,7 @@ export class ApiError extends Error {
 }
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8002').replace(/\/$/, '')
-const PLATFORM_API_URL = (import.meta.env.VITE_PLATFORM_API_URL || 'http://127.0.0.1:8003').replace(/\/$/, '')
+export const PLATFORM_API_URL = (import.meta.env.VITE_PLATFORM_API_URL || 'http://127.0.0.1:8003').replace(/\/$/, '')
 let csrfToken = ''
 
 export function portalLoginUrl(returnTo = `${window.location.origin}/`) {

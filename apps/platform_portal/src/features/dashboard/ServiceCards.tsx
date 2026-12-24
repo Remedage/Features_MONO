@@ -34,12 +34,12 @@ export function ServiceCards({ session }: ServiceCardsProps) {
         const url = session.services?.[service]
         if (!url) return null
         return (
-          <a className="card service-card" href={url} target="_blank" rel="noopener noreferrer" key={service}>
+          <a className="card service-card" href={url} key={service}>
             <div>
               <h2 className="service-name">{serviceNames[service] ?? service}</h2>
               <p className="service-description">{serviceDescriptions[service] ?? "Open this service."}</p>
             </div>
-            <span className="service-role">{(grant.role_code ?? "Assigned").replaceAll("_", " ")} · Open service ↗</span>
+            <span className="service-role">{(grant.role_code ?? "Assigned").replaceAll("_", " ")} · Open service →</span>
           </a>
         )
       })}

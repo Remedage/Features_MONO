@@ -1,6 +1,7 @@
 import { BrowserRouter, Link, Route, Routes } from "react-router"
 
 import { PLATFORM_API_URL, portalLoginUrl } from "./api-base"
+import { FeatureNav } from "../../../packages/ui-kit/src/components/feature-nav.tsx"
 import { AuthProvider, useAuth } from "./components/auth-context"
 import { DocumentEntry } from "./components/DocTemplates/DocumentEntry"
 import { TEMPMARK } from "./components/DocTemplates/TempMark"
@@ -38,6 +39,7 @@ function NavigationAuthControl() {
 function AppRoutes() {
   return (
     <BrowserRouter>
+      <FeatureNav platformApiUrl={PLATFORM_API_URL} current="meddocs" />
       <header className="border-b border-slate-200 bg-white/95">
         <nav
           aria-label="Main navigation"

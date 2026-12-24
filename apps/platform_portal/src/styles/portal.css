@@ -1,6 +1,9 @@
 @import "@fontsource-variable/dm-sans";
 @import "tailwindcss";
 
+/* Include shared ui-kit components in Tailwind class detection. */
+@source "../../../../packages/ui-kit/src";
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);

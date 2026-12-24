@@ -1,5 +1,5 @@
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8001"
-const PLATFORM_API = import.meta.env.VITE_PLATFORM_API_URL ?? "http://127.0.0.1:8003"
+export const PLATFORM_API = (import.meta.env.VITE_PLATFORM_API_URL ?? "http://127.0.0.1:8003").replace(/\/+$/, "")
 let platformCsrfToken = ""
 
 // Shared client/server types for patient intake, care workflow, treatment, and sign-in.

@@ -2,6 +2,9 @@
 @import "../../../packages/ui-kit/src/theme.css";
 @import "tailwindcss";
 
+/* Include shared ui-kit components in Tailwind class detection. */
+@source "../../../packages/ui-kit/src";
+
 /* Base typography and canvas colors shared by every routed page. */
 :root {
   font-family: "DM Sans Variable", "DM Sans", sans-serif;

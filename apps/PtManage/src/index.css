@@ -1,4 +1,7 @@
 @import "tailwindcss";
+
+/* Include shared ui-kit components in Tailwind class detection. */
+@source "../../../packages/ui-kit/src";
 @import "../../../packages/ui-kit/src/theme.css";
 
 /* Map design tokens to Tailwind utilities shared by authentication and patient pages. */

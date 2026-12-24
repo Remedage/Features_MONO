@@ -3,6 +3,8 @@ import { useEffect } from "react"
 import type { ReactNode } from "react"
 import { useState } from "react"
 import { AuthProvider, useAuth } from "@/components/AuthContext"
+import { PLATFORM_API } from "@/api"
+import { FeatureNav } from "../../../packages/ui-kit/src/components/feature-nav.tsx"
 import { DASH } from "@/components/Dash/Dash"
 import { Patients } from "@/components/pages/Patients"
 import { PatientRecord } from "@/components/pages/PatientRecord"
@@ -42,6 +44,7 @@ function AppRoutes() {
   }
 
   return <div className="min-h-screen bg-[#f7faf9] text-slate-900">
+    <FeatureNav platformApiUrl={PLATFORM_API} current="ptmanage" />
     <header className="border-b border-slate-200/80 bg-white/90">
       <nav aria-label="Main navigation" className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4 sm:px-8">
         <Link to="/" className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-900">

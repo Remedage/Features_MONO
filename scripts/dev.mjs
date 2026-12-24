@@ -128,6 +128,7 @@ async function main() {
         PLATFORM_MEDDOCS_URL: byKey.medDocsWeb.url,
         PLATFORM_PTMANAGE_URL: byKey.ptManageWeb.url,
         PLATFORM_SCHEDULER_URL: byKey.schedulerWeb.url,
+        PLATFORM_PORTAL_URL: byKey.platformWeb.url,
       },
     );
   }

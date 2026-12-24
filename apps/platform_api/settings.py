@@ -37,6 +37,7 @@ SERVICE_URLS = {
     "ptmanage": os.getenv("PLATFORM_PTMANAGE_URL", "").strip(),
     "scheduler": os.getenv("PLATFORM_SCHEDULER_URL", "").strip(),
 }
+PORTAL_URL = os.getenv("PLATFORM_PORTAL_URL", "").strip().rstrip("/")
 ALLOWED_ORIGINS = [origin.strip().rstrip("/") for origin in os.getenv("PLATFORM_ALLOWED_ORIGINS", "").split(",") if origin.strip()]
 
 
