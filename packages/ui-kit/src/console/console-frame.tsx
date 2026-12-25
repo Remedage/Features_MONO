@@ -29,6 +29,7 @@ export function ConsoleFrame({
   requireSuperadmin = false,
   createApi,
   loginLinks = [],
+  brandMark = false,
   children,
 }: {
   apiBaseUrl: string
@@ -39,6 +40,7 @@ export function ConsoleFrame({
   requireSuperadmin?: boolean
   createApi?: (baseUrl: string) => AnyConsoleApi
   loginLinks?: { label: string; href: string }[]
+  brandMark?: boolean
   children: (context: ConsoleContext) => ReactNode
 }) {
   const [api] = useState(() => (createApi ?? createConsoleApi)(apiBaseUrl))
@@ -152,7 +154,11 @@ export function ConsoleFrame({
     </section>
   ) : (
     <section className="mx-auto max-w-md rounded-xl border border-border bg-card p-8 text-center">
-      <p className="text-xs font-semibold uppercase tracking-widest text-primary">{eyebrow}</p>
+      {brandMark ? (
+        <p className="text-5xl font-black tracking-tight text-primary">Remedage</p>
+      ) : (
+        <p className="text-xs font-semibold uppercase tracking-widest text-primary">{eyebrow}</p>
+      )}
       <h1 className="mt-1 text-xl font-bold">Sign in to continue</h1>
       <p className="mt-2 text-sm text-muted-foreground">
         Use your Remedage account to access the {eyebrow.toLowerCase()}.

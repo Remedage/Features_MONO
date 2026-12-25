@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from "react"
 import { allServiceCodes, createUrlSlug, serviceDescriptions, serviceNames } from "./constants"
-import { buttonClass, Field, inputClass, SectionCard, secondaryButtonClass } from "./console-frame"
+import { buttonClass, Field, inputClass, SectionCard } from "./console-frame"
 import type { ConsoleContext } from "./console-frame"
-import type { Hospital, PlatformUser, ServiceCode } from "./types"
+import type { Hospital, ServiceCode } from "./types"
 
 export function HospitalCreateForm({ ctx, onCreated }: { ctx: ConsoleContext; onCreated: () => Promise<void> }) {
   const [name, setName] = useState("")
@@ -82,36 +82,12 @@ export function HospitalCreateForm({ ctx, onCreated }: { ctx: ConsoleContext; on
   )
 }
 
-export function HospitalServicesCard({ hospital, ctx, users, onChanged, showActivation = true }: {
+export function HospitalServicesCard({ hospital, ctx, onChanged, showActivation = true }: {
   hospital: Hospital
   ctx: ConsoleContext
-  users?: PlatformUser[]
   onChanged: () => Promise<void>
   showActivation?: boolean
 }) {
-  const [signInUserId, setSignInUserId] = useState("")
-  const [signingIn, setSigningIn] = useState(false)
-  const hospitalStaff = (users ?? []).filter((user) =>
-    user.is_active &&
-    user.global_role !== "platform_superadmin" &&
-    user.memberships[hospital.id]?.is_active)
-  const canImpersonate = Boolean(ctx.session.dev_tools) && hospitalStaff.length > 0
-
-  const signInAs = async () => {
-    if (!signInUserId) return
-    setSigningIn(true)
-    try {
-      await ctx.api.devSession(signInUserId)
-      const session = await ctx.api.getSession()
-      const destination = session.hospital_admin && session.hospital_console_url
-        ? session.hospital_console_url
-        : session.portal_url || "/"
-      window.location.assign(destination)
-    } catch {
-      setSigningIn(false)
-    }
-  }
-
   const toggle = async (code: ServiceCode, enabled: boolean) => {
     const ok = await ctx.runAction(
       () => ctx.api.updateHospitalService(hospital.id, code, enabled, ctx.csrf),
@@ -128,32 +104,6 @@ export function HospitalServicesCard({ hospital, ctx, users, onChanged, showActi
           <p className="font-mono text-xs text-muted-foreground">{hospital.slug}</p>
         </div>
         <div className="flex items-center gap-3">
-          {canImpersonate && (
-            <span className="flex items-center gap-2">
-              <select
-                className="rounded-lg border border-border bg-background px-2 py-1 text-sm"
-                value={signInUserId}
-                onChange={(e) => setSignInUserId(e.target.value)}
-                aria-label={`Staff member at ${hospital.name}`}
-              >
-                <option value="">Staff member…</option>
-                {hospitalStaff.map((user) => {
-                  const isAdmin = user.memberships[hospital.id]?.is_admin === true
-                  return (
-                    <option key={user.id} value={user.id}>
-                      {user.display_name}{isAdmin ? " (admin)" : ""} · {user.email || "no email"}
-                    </option>
-                  )
-                })}
-              </select>
-              <button
-                type="button"
-                className={secondaryButtonClass}
-                disabled={!signInUserId || signingIn}
-                onClick={() => void signInAs()}
-              >Sign in as</button>
-            </span>
-          )}
           {showActivation && (
             <label className="flex items-center gap-2 text-sm">
               <input
@@ -182,10 +132,9 @@ export function HospitalServicesCard({ hospital, ctx, users, onChanged, showActi
   )
 }
 
-export function HospitalDirectory({ ctx, hospitals, users, onChanged, allowCreate = true, showActivation = true }: {
+export function HospitalDirectory({ ctx, hospitals, onChanged, allowCreate = true, showActivation = true }: {
   ctx: ConsoleContext
   hospitals: Hospital[]
-  users?: PlatformUser[]
   onChanged: () => Promise<void>
   allowCreate?: boolean
   showActivation?: boolean
@@ -199,7 +148,7 @@ export function HospitalDirectory({ ctx, hospitals, users, onChanged, allowCreat
         ) : (
           <div className="grid gap-3">
             {hospitals.map((hospital) => (
-              <HospitalServicesCard key={hospital.id} hospital={hospital} ctx={ctx} users={users} onChanged={onChanged} showActivation={showActivation} />
+              <HospitalServicesCard key={hospital.id} hospital={hospital} ctx={ctx} onChanged={onChanged} showActivation={showActivation} />
             ))}
           </div>
         )}

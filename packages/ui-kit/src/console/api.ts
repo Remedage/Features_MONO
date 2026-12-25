@@ -5,6 +5,8 @@ import type {
   PlatformUser,
   RoleCode,
   ServiceCode,
+  StaffEvent,
+  StaffTask,
 } from "./types"
 
 export class ConsoleApiError extends Error {
@@ -48,6 +50,7 @@ export function createConsoleApi(baseUrl: string) {
     getHospitals: () => request<Hospital[]>(base, "/api/admin/hospitals"),
     getUsers: () => request<PlatformUser[]>(base, "/api/admin/users"),
     getInvitations: () => request<Invitation[]>(base, "/api/admin/invitations"),
+    getAllStaffTasks: () => request<StaffTask[]>(base, "/api/admin/staff-tasks"),
     createHospital: (input: { name: string; slug: string; enabled_services: ServiceCode[]; admin_email?: string; admin_display_name?: string }, csrf: string) =>
       request<Hospital>(base, "/api/admin/hospitals", { method: "POST", body: json(input) }, csrf),
     updateHospitalService: (hospitalId: string, serviceCode: ServiceCode, isEnabled: boolean, csrf: string) =>
@@ -140,6 +143,13 @@ export function createHospitalConsoleApi(baseUrl: string) {
       }))
     },
     getInvitations: () => request<Invitation[]>(base, "/api/hospital/invitations"),
+    getStaffTasks: (statusFilter?: string) =>
+      request<StaffTask[]>(base, `/api/hospital/staff-tasks${statusFilter ? `?status_filter=${statusFilter}` : ""}`),
+    getEvents: () => request<StaffEvent[]>(base, "/api/hospital/events"),
+    createEvent: (input: { title: string; notes?: string; starts_at: string; ends_at?: string }, csrf: string) =>
+      request<StaffEvent>(base, "/api/hospital/events", { method: "POST", body: json(input) }, csrf),
+    deleteEvent: (eventId: string, csrf: string) =>
+      request<null>(base, `/api/hospital/events/${eventId}`, { method: "DELETE" }, csrf),
     createHospital: (_input: { name: string; slug: string; enabled_services: ServiceCode[]; admin_email?: string; admin_display_name?: string }, _csrf: string) =>
       unavailable() as Promise<Hospital>,
     updateHospitalService: (_hospitalId: string, serviceCode: ServiceCode, isEnabled: boolean, csrf: string) =>

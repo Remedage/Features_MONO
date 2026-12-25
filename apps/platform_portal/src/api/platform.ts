@@ -1,4 +1,4 @@
-import type { PortalSession } from "../types/platform"
+import type { PortalSession, StaffEvent, StaffTask } from "../types/platform"
 
 const apiBaseUrl = (import.meta.env.VITE_PLATFORM_API_URL ?? "").replace(/\/$/, "")
 
@@ -40,6 +40,15 @@ function jsonBody(value: unknown): string {
 
 export const platformApi = {
   getSession: () => request<PortalSession>("/api/session"),
+  getTasks: (includeCompleted = false) =>
+    request<StaffTask[]>(`/api/staff/tasks?include_completed=${includeCompleted}`),
+  createTask: (input: { title: string; notes?: string; due_at?: string }, csrfToken: string) =>
+    request<StaffTask>("/api/staff/tasks", { method: "POST", body: jsonBody(input) }, csrfToken),
+  updateTask: (taskId: string, input: { title?: string; notes?: string; due_at?: string; status?: "open" | "completed" }, csrfToken: string) =>
+    request<StaffTask>(`/api/staff/tasks/${taskId}`, { method: "PATCH", body: jsonBody(input) }, csrfToken),
+  deleteTask: (taskId: string, csrfToken: string) =>
+    request<null>(`/api/staff/tasks/${taskId}`, { method: "DELETE" }, csrfToken),
+  getEvents: () => request<StaffEvent[]>("/api/staff/events"),
   setActiveHospital: (hospitalId: string, csrfToken: string) => request<{ id: string; name: string }>(
     "/api/session/active-hospital",
     { method: "POST", body: jsonBody({ hospital_id: hospitalId }) },

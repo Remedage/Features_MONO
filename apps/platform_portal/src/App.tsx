@@ -4,6 +4,8 @@ import { PortalShell } from "./components/PortalShell"
 import { StatusMessage } from "./components/StatusMessage"
 import { DashboardHeader } from "./features/dashboard/DashboardHeader"
 import { ServiceCards } from "./features/dashboard/ServiceCards"
+import { TasksBoard } from "./features/dashboard/TasksBoard"
+import { EventsList } from "./features/dashboard/EventsList"
 import { LoginPage } from "./features/auth/LoginPage"
 import type { PortalMessage, PortalSession } from "./types/platform"
 
@@ -73,6 +75,12 @@ export function App() {
       <DashboardHeader session={session} onHospitalChange={(id) => void changeHospital(id)} onSignOut={() => void signOut()} />
       <StatusMessage message={message} />
       <ServiceCards session={session} />
+      {session.active_hospital && (
+        <>
+          <EventsList session={session} />
+          <TasksBoard session={session} runAction={runAction} />
+        </>
+      )}
     </>
   ) : unavailableMessage ? (
     <section className="card login-card">

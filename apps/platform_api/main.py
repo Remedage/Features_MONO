@@ -85,6 +85,26 @@ class HospitalStaffInvite(BaseModel):
     display_name: str = Field(min_length=2, max_length=160)
 
 
+class StaffTaskCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    notes: str | None = Field(default=None, max_length=4000)
+    due_at: datetime | None = None
+
+
+class StaffTaskUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    notes: str | None = Field(default=None, max_length=4000)
+    due_at: datetime | None = None
+    status: Literal["open", "completed"] | None = None
+
+
+class StaffEventCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    notes: str | None = Field(default=None, max_length=4000)
+    starts_at: datetime
+    ends_at: datetime | None = None
+
+
 class PlatformUserInvite(BaseModel):
     email: str = Field(min_length=5, max_length=320, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
     display_name: str = Field(min_length=2, max_length=160)
@@ -1437,41 +1457,6 @@ async def invite_hospital_staff(
     }
 
 
-@app.put("/api/hospital/services/{service_code}")
-async def set_hospital_service_scoped(
-    request: Request,
-    service_code: str,
-    body: HospitalServiceUpdate,
-    x_platform_csrf: Annotated[str | None, Header()] = None,
-) -> dict:
-    session, hospital = await _require_hospital_admin(request, x_platform_csrf)
-    if service_code not in SERVICE_CODES:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown service.")
-    row = await db.pool().fetchrow(
-        """
-        INSERT INTO hospital_services (hospital_id, service_code, is_enabled, updated_by_user_id)
-        VALUES ($1, $2, $3, $4)
-        ON CONFLICT (hospital_id, service_code) DO UPDATE SET
-            is_enabled = EXCLUDED.is_enabled,
-            updated_by_user_id = EXCLUDED.updated_by_user_id,
-            updated_at = now()
-        RETURNING hospital_id, service_code, is_enabled
-        """,
-        hospital["id"],
-        service_code,
-        body.is_enabled,
-        session["user_id"],
-    )
-    await _write_audit(
-        actor_user_id=session["user_id"],
-        hospital_id=hospital["id"],
-        action_code="hospital_service_changed",
-        resource_type="hospital_service",
-        details={"service_code": service_code, "enabled": body.is_enabled},
-    )
-    return {"hospital_id": str(row["hospital_id"]), "service_code": row["service_code"], "is_enabled": row["is_enabled"]}
-
-
 @app.post("/api/hospital/service-grants", status_code=status.HTTP_200_OK)
 async def grant_hospital_service(
     request: Request,
@@ -1625,6 +1610,253 @@ async def deactivate_hospital_membership(
                 json.dumps({"removed_user_id": str(user_id)}),
             )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+async def _staff_hospital(session: dict) -> dict:
+    """Resolve the session's active hospital for staff-facing endpoints."""
+    hospital = await _resolve_active_hospital(session)
+    if hospital is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No active hospital. Select a hospital first.")
+    return hospital
+
+
+def _task_json(row) -> dict:
+    return {
+        "id": str(row["id"]),
+        "hospital_id": str(row["hospital_id"]),
+        "user_id": str(row["user_id"]),
+        "title": row["title"],
+        "notes": row["notes"],
+        "status": row["status"],
+        "due_at": row["due_at"].isoformat() if row["due_at"] else None,
+        "completed_at": row["completed_at"].isoformat() if row["completed_at"] else None,
+        "created_at": row["created_at"].isoformat(),
+        "updated_at": row["updated_at"].isoformat(),
+    }
+
+
+def _event_json(row) -> dict:
+    return {
+        "id": str(row["id"]),
+        "hospital_id": str(row["hospital_id"]),
+        "created_by_user_id": str(row["created_by_user_id"]),
+        "title": row["title"],
+        "notes": row["notes"],
+        "starts_at": row["starts_at"].isoformat(),
+        "ends_at": row["ends_at"].isoformat() if row["ends_at"] else None,
+        "created_at": row["created_at"].isoformat(),
+    }
+
+
+@app.get("/api/staff/tasks")
+async def staff_tasks(request: Request, include_completed: bool = False) -> list[dict]:
+    session = await _require_session(request)
+    hospital = await _staff_hospital(session)
+    rows = await db.pool().fetch(
+        """
+        SELECT * FROM staff_tasks
+        WHERE hospital_id = $1 AND user_id = $2 AND ($3 OR status = 'open')
+        ORDER BY status = 'completed', due_at NULLS LAST, created_at DESC
+        """,
+        hospital["id"],
+        session["user_id"],
+        include_completed,
+    )
+    return [_task_json(row) for row in rows]
+
+
+@app.post("/api/staff/tasks", status_code=status.HTTP_201_CREATED)
+async def create_staff_task(
+    request: Request,
+    body: StaffTaskCreate,
+    x_platform_csrf: Annotated[str | None, Header()] = None,
+) -> dict:
+    session = await _require_session(request)
+    _require_csrf(session, x_platform_csrf)
+    hospital = await _staff_hospital(session)
+    row = await db.pool().fetchrow(
+        """
+        INSERT INTO staff_tasks (hospital_id, user_id, title, notes, due_at)
+        VALUES ($1, $2, $3, $4, $5)
+        RETURNING *
+        """,
+        hospital["id"],
+        session["user_id"],
+        body.title.strip(),
+        body.notes,
+        body.due_at,
+    )
+    return _task_json(row)
+
+
+@app.patch("/api/staff/tasks/{task_id}")
+async def update_staff_task(
+    request: Request,
+    task_id: UUID,
+    body: StaffTaskUpdate,
+    x_platform_csrf: Annotated[str | None, Header()] = None,
+) -> dict:
+    session = await _require_session(request)
+    _require_csrf(session, x_platform_csrf)
+    hospital = await _staff_hospital(session)
+    updates = body.model_dump(exclude_unset=True)
+    if not updates:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Nothing to update.")
+    sets = []
+    params = [task_id, hospital["id"], session["user_id"]]
+    for field in ("title", "notes", "due_at"):
+        if field in updates:
+            params.append(updates[field])
+            sets.append(f"{field} = ${len(params)}")
+    if "status" in updates:
+        params.append(updates["status"])
+        sets.append(f"status = ${len(params)}")
+        sets.append(f"completed_at = CASE WHEN ${len(params)} = 'completed' THEN now() ELSE NULL END")
+    sets.append("updated_at = now()")
+    row = await db.pool().fetchrow(
+        f"""
+        UPDATE staff_tasks SET {", ".join(sets)}
+        WHERE id = $1 AND hospital_id = $2 AND user_id = $3
+        RETURNING *
+        """,
+        *params,
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found.")
+    return _task_json(row)
+
+
+@app.delete("/api/staff/tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_staff_task(
+    request: Request,
+    task_id: UUID,
+    x_platform_csrf: Annotated[str | None, Header()] = None,
+) -> Response:
+    session = await _require_session(request)
+    _require_csrf(session, x_platform_csrf)
+    hospital = await _staff_hospital(session)
+    row = await db.pool().fetchrow(
+        "DELETE FROM staff_tasks WHERE id = $1 AND hospital_id = $2 AND user_id = $3 RETURNING id",
+        task_id,
+        hospital["id"],
+        session["user_id"],
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found.")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.get("/api/staff/events")
+async def staff_events(request: Request) -> list[dict]:
+    session = await _require_session(request)
+    hospital = await _staff_hospital(session)
+    rows = await db.pool().fetch(
+        """
+        SELECT * FROM staff_events
+        WHERE hospital_id = $1
+        ORDER BY starts_at
+        LIMIT 200
+        """,
+        hospital["id"],
+    )
+    return [_event_json(row) for row in rows]
+
+
+@app.get("/api/hospital/staff-tasks")
+async def hospital_staff_tasks(request: Request, status_filter: str | None = None) -> list[dict]:
+    session, hospital = await _require_hospital_admin(request)
+    rows = await db.pool().fetch(
+        """
+        SELECT t.*, u.display_name AS staff_name, u.email AS staff_email
+        FROM staff_tasks AS t
+        JOIN platform_users AS u ON u.id = t.user_id
+        WHERE t.hospital_id = $1 AND ($2::text IS NULL OR t.status = $2)
+        ORDER BY t.status = 'completed', t.due_at NULLS LAST, t.created_at DESC
+        LIMIT 500
+        """,
+        hospital["id"],
+        status_filter,
+    )
+    return [{**_task_json(row), "staff_name": row["staff_name"], "staff_email": row["staff_email"]} for row in rows]
+
+
+@app.get("/api/hospital/events")
+async def hospital_events(request: Request) -> list[dict]:
+    session, hospital = await _require_hospital_admin(request)
+    rows = await db.pool().fetch(
+        "SELECT * FROM staff_events WHERE hospital_id = $1 ORDER BY starts_at LIMIT 200",
+        hospital["id"],
+    )
+    return [_event_json(row) for row in rows]
+
+
+@app.post("/api/hospital/events", status_code=status.HTTP_201_CREATED)
+async def create_hospital_event(
+    request: Request,
+    body: StaffEventCreate,
+    x_platform_csrf: Annotated[str | None, Header()] = None,
+) -> dict:
+    session, hospital = await _require_hospital_admin(request, x_platform_csrf)
+    if body.ends_at is not None and body.ends_at < body.starts_at:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Event end must be after its start.")
+    row = await db.pool().fetchrow(
+        """
+        INSERT INTO staff_events (hospital_id, created_by_user_id, title, notes, starts_at, ends_at)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        RETURNING *
+        """,
+        hospital["id"],
+        session["user_id"],
+        body.title.strip(),
+        body.notes,
+        body.starts_at,
+        body.ends_at,
+    )
+    await _write_audit(
+        actor_user_id=session["user_id"],
+        hospital_id=hospital["id"],
+        action_code="hospital_event_created",
+        resource_type="staff_event",
+        resource_id=row["id"],
+        details={"title": body.title.strip()},
+    )
+    return _event_json(row)
+
+
+@app.delete("/api/hospital/events/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_hospital_event(
+    request: Request,
+    event_id: UUID,
+    x_platform_csrf: Annotated[str | None, Header()] = None,
+) -> Response:
+    session, hospital = await _require_hospital_admin(request, x_platform_csrf)
+    row = await db.pool().fetchrow(
+        "DELETE FROM staff_events WHERE id = $1 AND hospital_id = $2 RETURNING id",
+        event_id,
+        hospital["id"],
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found.")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.get("/api/admin/staff-tasks")
+async def admin_staff_tasks(request: Request) -> list[dict]:
+    await _require_superadmin(request)
+    rows = await db.pool().fetch(
+        """
+        SELECT t.*, u.display_name AS staff_name, u.email AS staff_email, h.name AS hospital_name
+        FROM staff_tasks AS t
+        JOIN platform_users AS u ON u.id = t.user_id
+        JOIN hospitals AS h ON h.id = t.hospital_id
+        ORDER BY t.created_at DESC
+        LIMIT 500
+        """
+    )
+    return [
+        {**_task_json(row), "staff_name": row["staff_name"], "staff_email": row["staff_email"], "hospital_name": row["hospital_name"]}
+        for row in rows
+    ]
 
 
 @app.post("/internal/session/introspect")

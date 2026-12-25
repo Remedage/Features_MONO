@@ -65,6 +65,33 @@ export interface ConsoleSession {
   session_expires_at: string
 }
 
+export interface StaffTask {
+  id: string
+  hospital_id: string
+  user_id: string
+  title: string
+  notes: string | null
+  status: "open" | "completed"
+  due_at: string | null
+  completed_at: string | null
+  created_at: string
+  updated_at: string
+  staff_name?: string
+  staff_email?: string | null
+  hospital_name?: string
+}
+
+export interface StaffEvent {
+  id: string
+  hospital_id: string
+  created_by_user_id: string
+  title: string
+  notes: string | null
+  starts_at: string
+  ends_at: string | null
+  created_at: string
+}
+
 export interface ConsoleMessage {
   text: string
   tone: "success" | "error" | "info"

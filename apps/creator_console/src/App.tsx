@@ -2,15 +2,11 @@ import { useCallback, useEffect, useState } from "react"
 import { ConsoleFrame, type ConsoleContext } from "../../../packages/ui-kit/src/console/console-frame"
 import { HospitalDirectory } from "../../../packages/ui-kit/src/console/hospitals"
 import { StaffDirectory } from "../../../packages/ui-kit/src/console/staff"
-import type { AnyConsoleApi } from "../../../packages/ui-kit/src/console/api"
+import { AdminTaskFeed } from "../../../packages/ui-kit/src/console/activity"
+import type { AnyConsoleApi, ConsoleApi } from "../../../packages/ui-kit/src/console/api"
 import type { Hospital, Invitation, PlatformUser } from "../../../packages/ui-kit/src/console/types"
 
 const API_BASE = (import.meta.env.VITE_PLATFORM_API_URL ?? "").replace(/\/+$/, "")
-
-const loginLinks = [
-  { label: "Hospital administrator? Open the hospital console", href: import.meta.env.VITE_HOSPITAL_CONSOLE_URL as string | undefined },
-  { label: "Hospital staff? Open the staff portal", href: import.meta.env.VITE_STAFF_PORTAL_URL as string | undefined },
-].filter((link): link is { label: string; href: string } => Boolean(link.href))
 
 interface AdminData {
   hospitals: Hospital[]
@@ -51,7 +47,7 @@ function ConsoleSections({ ctx }: { ctx: ConsoleContext }) {
 
   return (
     <>
-      <HospitalDirectory ctx={ctx} hospitals={data.hospitals} users={data.users} onChanged={reload} />
+      <HospitalDirectory ctx={ctx} hospitals={data.hospitals} onChanged={reload} />
       <StaffDirectory
         ctx={ctx}
         hospitals={data.hospitals}
@@ -60,13 +56,14 @@ function ConsoleSections({ ctx }: { ctx: ConsoleContext }) {
         mode="lookup"
         onChanged={reload}
       />
+      <AdminTaskFeed api={ctx.api as ConsoleApi} />
     </>
   )
 }
 
 export function App() {
   return (
-    <ConsoleFrame apiBaseUrl={API_BASE} eyebrow="Creator console" title="Platform management" showStaffPortalLink={false} requireSuperadmin loginLinks={loginLinks}>
+    <ConsoleFrame apiBaseUrl={API_BASE} eyebrow="Creator console" title="Platform management" showStaffPortalLink={false} requireSuperadmin brandMark>
       {(ctx) => <ConsoleSections ctx={ctx} />}
     </ConsoleFrame>
   )
