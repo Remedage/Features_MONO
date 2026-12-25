@@ -26,6 +26,8 @@ local `cn` util — no `@base-ui`, `cva`, or `cn` package required):
 - `table` — `Table`, `TableHeader`, `TableBody`, `TableFooter`, `TableHead`,
   `TableRow`, `TableCell`, `TableCaption`
 - `aspect-ratio` — `AspectRatio`
+- `alert-toast` — `AlertProvider` and `useAlert` for brief top dropdown
+  success / error / info feedback shared by every frontend
 
 `src/lib/cn.ts` exports the `cn` class-name joiner used by the components.
 

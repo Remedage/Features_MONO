@@ -102,7 +102,6 @@ export function ScheduleSidebar({
         {showPatientForm ? (
           <form className="patient-create-form" onSubmit={onPatientSubmit}>
             <input required autoFocus maxLength={120} aria-label="Patient display name" placeholder="Patient name" value={newPatientName} onChange={(event) => onPatientNameChange(event.target.value)} />
-            {patientError && <span className="form-error" role="alert">{patientError}</span>}
             <div><button type="submit" className="text-button">Add</button><button type="button" className="cancel-inline" onClick={onCancelPatient}>Cancel</button></div>
           </form>
         ) : (

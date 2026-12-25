@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router"
 import { api, type ExpandedMedDocsWorkflow, type Patient, type PatientDocument, type Stage, type Treatment } from "@/api"
 import { useAuth } from "@/components/AuthContext"
 import { PatientDocumentPreview } from "@/components/PatientDocumentPreview"
+import { useAlert } from "../../../../../packages/ui-kit/src/components/alert-toast"
 
 const stages: { id: Stage; label: string; field: keyof Patient }[] = [
   { id: "reception", label: "Reception", field: "reception_notes" },
@@ -18,11 +19,11 @@ export function PatientRecord() {
   const { patientId = "" } = useParams()
   const { user } = useAuth()
   const canWrite = user?.can_write ?? false
+  const alert = useAlert()
   const [patient, setPatient] = useState<Patient | null>(null)
   const [treatments, setTreatments] = useState<Treatment[]>([])
   const [stage, setStage] = useState<Stage>("reception")
   const [note, setNote] = useState("")
-  const [error, setError] = useState("")
   const [saved, setSaved] = useState(false)
   const [summary, setSummary] = useState(false)
   const [exportingWord, setExportingWord] = useState(false)
@@ -35,21 +36,21 @@ export function PatientRecord() {
   const imageFiles = useRef(new Map<string, File>())
   const [editingDocumentId, setEditingDocumentId] = useState<string | null>(null)
   const [correctingDocumentId, setCorrectingDocumentId] = useState<string | null>(null)
-  const [documentError, setDocumentError] = useState("")
   const [documentBusy, setDocumentBusy] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
 
   /** Refreshes record and treatment data after a treatment is added. */
   async function refresh() {
-    try { const [person, records] = await Promise.all([api.patient(patientId), api.treatments(patientId)]); setPatient(person); setTreatments(records); setStage(person.workflow_stage) }
-    catch (e) { setError(e instanceof Error ? e.message : "Could not load patient") }
+    try { const [person, records] = await Promise.all([api.patient(patientId), api.treatments(patientId)]); setPatient(person); setTreatments(records); setStage(person.workflow_stage); setLoadFailed(false) }
+    catch (e) { alert.error(e instanceof Error ? e.message : "Could not load patient"); setLoadFailed(true) }
   }
   useEffect(() => {
     let active = true
     Promise.all([api.patient(patientId), api.treatments(patientId)]).then(([person, records]) => {
-      if (active) { setPatient(person); setTreatments(records); setStage(person.workflow_stage); setNote(String(person.reception_notes ?? "")) }
-    }).catch(e => { if (active) setError(e instanceof Error ? e.message : "Could not load patient") })
+      if (active) { setPatient(person); setTreatments(records); setStage(person.workflow_stage); setNote(String(person.reception_notes ?? "")); setLoadFailed(false) }
+    }).catch(e => { if (active) { alert.error(e instanceof Error ? e.message : "Could not load patient"); setLoadFailed(true) } })
     return () => { active = false }
-  }, [patientId])
+  }, [alert, patientId])
 
   useEffect(() => {
     let active = true
@@ -57,14 +58,14 @@ export function PatientRecord() {
       .then(([savedDocumentsResult, flowsResult]) => {
         if (!active) return
         if (savedDocumentsResult.status === "fulfilled") setDocuments(savedDocumentsResult.value)
-        else setDocumentError(savedDocumentsResult.reason instanceof Error ? savedDocumentsResult.reason.message : "Could not load patient documents.")
+        else alert.error(savedDocumentsResult.reason instanceof Error ? savedDocumentsResult.reason.message : "Could not load patient documents.")
         if (flowsResult.status === "fulfilled") {
           setAvailableFlows(flowsResult.value)
           setSelectedFlowId((current) => current || flowsResult.value[0]?.id || "")
         }
       })
     return () => { active = false }
-  }, [patientId])
+  }, [alert, patientId])
 
   function flowValueKey(templateIndex: number, sectionKey: string, fieldKey: string) {
     return `${templateIndex}:${sectionKey}:${fieldKey}`
@@ -125,7 +126,7 @@ export function PatientRecord() {
   function selectDocumentImage(valueKey: string, file: File | undefined) {
     if (!file) return
     if (!file.type.startsWith("image/")) {
-      setDocumentError("Choose an image file for this field.")
+      alert.error("Choose an image file for this field.")
       return
     }
     if (file.size > 400 * 1024) {
@@ -161,7 +162,6 @@ export function PatientRecord() {
 
   async function startFlow() {
     if (!selectedFlowId) return
-    setDocumentError("")
     setDocumentBusy(true)
     try {
       setDocumentFlow(await api.medDocsWorkflow(selectedFlowId))
@@ -170,7 +170,7 @@ export function PatientRecord() {
       setEditingDocumentId(null)
       setCorrectingDocumentId(null)
     } catch (reason) {
-      setDocumentError(reason instanceof Error ? reason.message : "Could not open this MedDocs flow.")
+      alert.error(reason instanceof Error ? reason.message : "Could not open this MedDocs flow.")
     } finally {
       setDocumentBusy(false)
     }
@@ -181,7 +181,7 @@ export function PatientRecord() {
     const templates = document.content_snapshot.templates
     const values = document.content_snapshot.values
     if (!workflow || !Array.isArray(templates)) {
-      setDocumentError("This saved document does not contain a reusable flow snapshot.")
+      alert.error("This saved document does not contain a reusable flow snapshot.")
       return
     }
     setDocumentFlow({ workflow: workflow as ExpandedMedDocsWorkflow["workflow"], templates: templates as ExpandedMedDocsWorkflow["templates"] })
@@ -204,7 +204,6 @@ export function PatientRecord() {
       values: await embedDocumentImages(documentValues),
       saved_at: new Date().toISOString(),
     }
-    setDocumentError("")
     setDocumentBusy(true)
     try {
       if (correctingDocumentId) {
@@ -219,8 +218,9 @@ export function PatientRecord() {
       setEditingDocumentId(null)
       setCorrectingDocumentId(null)
       imageFiles.current.clear()
+      alert.success("Patient documentation saved.")
     } catch (reason) {
-      setDocumentError(reason instanceof Error ? reason.message : "Could not save patient documentation.")
+      alert.error(reason instanceof Error ? reason.message : "Could not save patient documentation.")
     } finally {
       setDocumentBusy(false)
     }
@@ -230,8 +230,9 @@ export function PatientRecord() {
     try {
       await api.finalizePatientDocument(patientId, documentId)
       await refreshDocuments()
+      alert.success("Document finalized.")
     } catch (reason) {
-      setDocumentError(reason instanceof Error ? reason.message : "Could not finalize the document.")
+      alert.error(reason instanceof Error ? reason.message : "Could not finalize the document.")
     }
   }
 
@@ -239,8 +240,9 @@ export function PatientRecord() {
     try {
       await api.archivePatientDocument(patientId, documentId)
       await refreshDocuments()
+      alert.success("Document archived.")
     } catch (reason) {
-      setDocumentError(reason instanceof Error ? reason.message : "Could not archive the document.")
+      alert.error(reason instanceof Error ? reason.message : "Could not archive the document.")
     }
   }
 
@@ -248,46 +250,44 @@ export function PatientRecord() {
   async function saveWorkflow(e: FormEvent) {
     e.preventDefault(); const field = stages.find(s => s.id === stage)?.field
     if (!field) return
-    try { const updated = await api.updateWorkflow(patientId, { stage, [field]: note }); setPatient(updated); setSaved(true); setTimeout(() => setSaved(false), 2500) }
-    catch (err) { setError(err instanceof Error ? err.message : "Could not save workflow") }
+    try { const updated = await api.updateWorkflow(patientId, { stage, [field]: note }); setPatient(updated); setSaved(true); setTimeout(() => setSaved(false), 2500); alert.success("Workflow stage saved.") }
+    catch (err) { alert.error(err instanceof Error ? err.message : "Could not save workflow") }
   }
   /** Adds a treatment entry and refreshes the treatment history panel. */
   async function addTreatment(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); const data = Object.fromEntries(new FormData(e.currentTarget).entries())
-    try { await api.addTreatment(patientId, { treatment_date: String(data.treatment_date), diagnosis: String(data.diagnosis), procedures: String(data.procedures || ""), treatment_plan: String(data.treatment_plan || ""), medications: String(data.medications || ""), response: String(data.response || "") }); e.currentTarget.reset(); await refresh() }
-    catch (err) { setError(err instanceof Error ? err.message : "Could not add treatment") }
+    try { await api.addTreatment(patientId, { treatment_date: String(data.treatment_date), diagnosis: String(data.diagnosis), procedures: String(data.procedures || ""), treatment_plan: String(data.treatment_plan || ""), medications: String(data.medications || ""), response: String(data.response || "") }); e.currentTarget.reset(); await refresh(); alert.success("Treatment added.") }
+    catch (err) { alert.error(err instanceof Error ? err.message : "Could not add treatment") }
   }
   /** Loads the structured summary and opens the browser print dialog. */
   async function printSummary() {
     try { await api.summary(patientId); setSummary(true); setTimeout(() => window.print(), 100) }
-    catch (err) { setError(err instanceof Error ? err.message : "Could not prepare summary") }
+    catch (err) { alert.error(err instanceof Error ? err.message : "Could not prepare summary") }
   }
   /** Downloads the API-authorized patient summary as a Word document in this browser. */
   async function exportWordSummary() {
     setExportingWord(true)
-    setError("")
     try {
       const data = await api.summary(patientId)
       const { downloadPatientSummaryDocx } = await import("@/patient-summary-docx")
       await downloadPatientSummaryDocx(data.patient, data.treatments, data.documents, data.generated_at)
+      alert.success("Word summary downloaded.")
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not export the Word summary")
+      alert.error(err instanceof Error ? err.message : "Could not export the Word summary")
     } finally {
       setExportingWord(false)
     }
   }
-  if (!patient) return <div className="space-y-4"><Link className="text-primary underline" to="/patients">← Patients</Link><p>{error || "Loading patient record…"}</p></div>
+  if (!patient) return <div className="space-y-4"><Link className="text-primary underline" to="/patients">← Patients</Link><p>{loadFailed ? "Patient record unavailable." : "Loading patient record…"}</p></div>
 
   return <div className="space-y-6">
     <div className="flex flex-wrap items-end justify-between gap-4 print:hidden"><div><Link to="/patients" className="text-sm text-primary underline">← All patients</Link><h1 className="mt-3 text-3xl font-semibold">{patient.first_name} {patient.last_name}</h1><p className="mt-1 text-sm text-muted-foreground">{patient.phone || patient.email || "No contact details"} · Patient since {new Date(patient.created_at).toLocaleDateString()}</p></div><div className="flex flex-wrap gap-2"><button onClick={() => void printSummary()} className="rounded-xl border px-4 py-2.5 font-medium">Print / save PDF</button><button type="button" disabled={exportingWord} onClick={() => void exportWordSummary()} className="rounded-xl bg-primary px-4 py-2.5 font-medium text-primary-foreground disabled:cursor-wait disabled:opacity-60">{exportingWord ? "Preparing Word file\u2026" : "Download Word"}</button></div></div>
-    {error && <p role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm">{error}</p>}
     {summary && <section className="rounded-2xl border bg-card p-6 print:border-0 print:p-0"><div className="mb-6 border-b pb-4"><p className="text-sm uppercase tracking-widest text-muted-foreground">Patient treatment summary</p><h2 className="mt-1 text-2xl font-semibold">{patient.first_name} {patient.last_name}</h2><p>{patient.date_of_birth || "Date of birth not recorded"} · {patient.phone || patient.email || "No contact details"}</p><p className="mt-2 text-sm">Reason for visit: {patient.reason_for_visit || "Not recorded"}</p></div><h3 className="mb-3 text-lg font-semibold">Treatments</h3>{treatments.length === 0 ? <p>No treatments recorded.</p> : treatments.map(t => <article key={t.id} className="mb-4 border-b pb-4"><p className="font-semibold">{new Date(t.treatment_date).toLocaleDateString()} · {t.diagnosis}</p>{t.procedures && <p>Procedures: {t.procedures}</p>}{t.treatment_plan && <p>Plan: {t.treatment_plan}</p>}{t.medications && <p>Medications: {t.medications}</p>}{t.response && <p>Response: {t.response}</p>}{t.notes && <p>Notes: {t.notes}</p>}</article>)}<h3 className="mb-3 mt-6 text-lg font-semibold">Saved documents</h3>{documents.length === 0 ? <p>No patient documents saved.</p> : documents.map(document => { const snapshot = document.content_snapshot as { workflow?: { title?: string } } | undefined; return <article key={document.id} className="mb-3 border-b pb-3"><p className="font-medium">{snapshot?.workflow?.title || "Patient document"} · v{document.version}</p><p className="text-sm capitalize text-muted-foreground">{document.status} · Updated {new Date(document.updated_at).toLocaleString()}</p></article> })}<button onClick={() => setSummary(false)} className="mt-4 rounded-xl border px-3 py-2 print:hidden">Close summary</button></section>}
     <section className="rounded-2xl border bg-card p-5 print:hidden"><h2 className="mb-4 text-lg font-semibold">Patient details</h2><div className="grid gap-3 text-sm sm:grid-cols-2"><p><span className="text-muted-foreground">DOB</span><br />{patient.date_of_birth || "—"}</p><p><span className="text-muted-foreground">Emergency contact</span><br />{patient.emergency_contact || "—"}</p><p><span className="text-muted-foreground">Medical history</span><br />{patient.medical_history || "—"}</p><p><span className="text-muted-foreground">Allergies</span><br />{patient.allergies || "—"}</p></div></section>
     <section className="rounded-2xl border bg-card p-5 print:hidden"><div className="mb-4 flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">Care workflow</h2><span className="rounded-full bg-secondary px-3 py-1 text-xs capitalize">Current: {patient.workflow_stage.replace("_", " ")}</span></div><div role="tablist" aria-label="Patient workflow" className="mb-5 flex flex-wrap gap-2">{stages.map(s => <button key={s.id} role="tab" aria-selected={stage === s.id} onClick={() => { setStage(s.id); setNote(String(patient[s.field] ?? "")) }} className={`rounded-xl px-3 py-2 text-sm ${stage === s.id ? "bg-primary text-primary-foreground" : "bg-muted"}`}>{s.label}</button>)}</div><form onSubmit={saveWorkflow} className="space-y-3"><label className="block text-sm font-medium">{stages.find(s => s.id === stage)?.label} notes<textarea readOnly={!canWrite} className={`${fieldClass} mt-2`} rows={4} value={note} onChange={e => setNote(e.target.value)} /></label>{canWrite && <button className="rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground">Save stage</button>}{saved && <span role="status" className="ml-3 text-sm text-muted-foreground">Saved</span>}</form></section>
     <section className="space-y-4 rounded-2xl border bg-card p-5 print:hidden">
       <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-semibold">Hospital documentation</h2><p className="mt-1 text-sm text-muted-foreground">Run a reusable flow configured for this hospital. Each patient document stays attached to this record.</p></div>{canWrite && <div className="flex flex-wrap gap-2"><select aria-label="Documentation flow" className={fieldClass} value={selectedFlowId} onChange={event => setSelectedFlowId(event.target.value)}><option value="">Choose a flow</option>{availableFlows.map(flow => <option key={flow.id} value={flow.id}>{flow.title} · v{flow.version}</option>)}</select><button type="button" disabled={!selectedFlowId || documentBusy} onClick={() => void startFlow()} className="rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-50">Start flow</button></div>}</div>
-      {documentError && <p role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm">{documentError}</p>}
-      {availableFlows.length === 0 && !documentError && <p className="text-sm text-muted-foreground">No MedDocs flows are available for this hospital yet.</p>}
+      {availableFlows.length === 0 && <p className="text-sm text-muted-foreground">No MedDocs flows are available for this hospital yet.</p>}
       {documentFlow && canWrite && <form onSubmit={savePatientDocument} className="space-y-5 rounded-xl bg-muted/30 p-4">
         <div><h3 className="font-semibold">{documentFlow.workflow.title}</h3><p className="text-xs text-muted-foreground">MedDocs flow version {documentFlow.workflow.version}</p></div>
         {documentFlow.templates.map((template, templateIndex) => (

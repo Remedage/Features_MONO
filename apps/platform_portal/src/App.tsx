@@ -1,23 +1,23 @@
 import { useCallback, useEffect, useState } from "react"
+import { useAlert } from "../../../packages/ui-kit/src/components/alert-toast"
 import { platformApi, PlatformApiError } from "./api/platform"
 import { PortalShell } from "./components/PortalShell"
-import { StatusMessage } from "./components/StatusMessage"
 import { DashboardHeader } from "./features/dashboard/DashboardHeader"
 import { ServiceCards } from "./features/dashboard/ServiceCards"
 import { TasksBoard } from "./features/dashboard/TasksBoard"
 import { EventsList } from "./features/dashboard/EventsList"
 import { LoginPage } from "./features/auth/LoginPage"
-import type { PortalMessage, PortalSession } from "./types/platform"
+import type { PortalSession } from "./types/platform"
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "The request could not be completed. Try again."
 }
 
 export function App() {
+  const alert = useAlert()
   const [session, setSession] = useState<PortalSession | null>(null)
   const [loading, setLoading] = useState(true)
   const [unavailableMessage, setUnavailableMessage] = useState<string | null>(null)
-  const [message, setMessage] = useState<PortalMessage | null>(null)
 
   const loadSession = useCallback(async () => {
     setSession(await platformApi.getSession())
@@ -41,17 +41,16 @@ export function App() {
   }, [loadSession])
 
   const runAction = useCallback(async (action: () => Promise<unknown>, successMessage: string): Promise<boolean> => {
-    setMessage(null)
     try {
       await action()
       await loadSession()
-      setMessage({ text: successMessage, tone: "success" })
+      alert.success(successMessage)
       return true
     } catch (error) {
-      setMessage({ text: getErrorMessage(error), tone: "error" })
+      alert.error(getErrorMessage(error))
       return false
     }
-  }, [loadSession])
+  }, [alert, loadSession])
 
   const signOut = async () => {
     if (!session) return
@@ -59,7 +58,7 @@ export function App() {
       const result = await platformApi.logout(session.csrf_token)
       window.location.assign(result.logout_url)
     } catch (error) {
-      setMessage({ text: getErrorMessage(error), tone: "error" })
+      alert.error(getErrorMessage(error))
     }
   }
 
@@ -73,7 +72,6 @@ export function App() {
   ) : session ? (
     <>
       <DashboardHeader session={session} onHospitalChange={(id) => void changeHospital(id)} onSignOut={() => void signOut()} />
-      <StatusMessage message={message} />
       <ServiceCards session={session} />
       {session.active_hospital && (
         <>
@@ -90,7 +88,7 @@ export function App() {
       <p className="status">Check that the platform API and database are running.</p>
       <button className="button secondary" type="button" onClick={() => window.location.reload()}>Try again</button>
     </section>
-  ) : <LoginPage message={message} />
+  ) : <LoginPage />
 
   return <PortalShell>{body}</PortalShell>
 }

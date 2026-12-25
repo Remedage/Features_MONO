@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react"
+import { useAlert } from "../../../../packages/ui-kit/src/components/alert-toast"
 import { stockApi, StockApiError } from "../api/stock"
 import { fmtDate, fmtDateTime, fmtQty, todayString } from "../lib/format"
 import type { ItemDetail, ItemKind, StockItem, StockSummary, StockMovement } from "../types"
@@ -296,8 +297,8 @@ function ItemDetailPanel({ detail, today, canWrite, action, setAction, runAction
   onChanged: () => Promise<void>
   onClose: () => void
 }) {
+  const alert = useAlert()
   const { item, batches, assets, movements } = detail
-  const [formError, setFormError] = useState<string | null>(null)
   const [quantity, setQuantity] = useState("")
   const [batchNumber, setBatchNumber] = useState("")
   const [expiryDate, setExpiryDate] = useState("")
@@ -308,11 +309,10 @@ function ItemDetailPanel({ detail, today, canWrite, action, setAction, runAction
   const [serialNumber, setSerialNumber] = useState("")
   const [location, setLocation] = useState("")
 
-  const reset = () => { setQuantity(""); setBatchNumber(""); setExpiryDate(""); setUnitCost(""); setBatchId(""); setReason(""); setNote(""); setSerialNumber(""); setLocation(""); setFormError(null) }
+  const reset = () => { setQuantity(""); setBatchNumber(""); setExpiryDate(""); setUnitCost(""); setBatchId(""); setReason(""); setNote(""); setSerialNumber(""); setLocation("") }
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    setFormError(null)
     const qty = Number(quantity)
     try {
       let ok = false
@@ -345,7 +345,7 @@ function ItemDetailPanel({ detail, today, canWrite, action, setAction, runAction
       }
       if (ok) { reset(); setAction(null); await onChanged() }
     } catch (error) {
-      setFormError(errorMessage(error))
+      alert.error(errorMessage(error))
     }
   }
 
@@ -434,7 +434,6 @@ function ItemDetailPanel({ detail, today, canWrite, action, setAction, runAction
           </button>
         </form>
       )}
-      {formError && <p className="status status-error">{formError}</p>}
 
       {item.kind === "drug" && batches.length > 0 && (
         <div className="subsection">

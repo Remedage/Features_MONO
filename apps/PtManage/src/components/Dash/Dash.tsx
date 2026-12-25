@@ -3,6 +3,7 @@ import { Activity, ArrowRight, CheckCircle2, ClipboardList, Users } from "lucide
 import { Link } from "react-router"
 import { api, type Patient } from "@/api"
 import { useAuth } from "@/components/AuthContext"
+import { useAlert } from "../../../../../packages/ui-kit/src/components/alert-toast"
 
 const capabilityCards = [
   {
@@ -19,8 +20,8 @@ const capabilityCards = [
 /** Shows workspace totals, available features, and shortcuts into client records. */
 export function DASH() {
   const { user } = useAuth()
+  const alert = useAlert()
   const [clients, setClients] = useState<Patient[] | null>(null)
-  const [error, setError] = useState("")
 
   useEffect(() => {
     // Patient records supply the total, active, and completed dashboard counters.
@@ -30,10 +31,10 @@ export function DASH() {
         if (active) setClients(records)
       })
       .catch(() => {
-        if (active) setError("Client totals are unavailable. Check that the local API is running.")
+        if (active) alert.error("Client totals are unavailable. Check that the local API is running.")
       })
     return () => { active = false }
-  }, [])
+  }, [alert])
 
   const totalClients = clients?.length
   const activeCare = clients?.filter((client) => client.workflow_stage !== "completed").length
@@ -74,8 +75,6 @@ export function DASH() {
           </article>
         ))}
       </section>
-
-      {error && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">{error}</p>}
 
       <div className="grid items-start gap-6 lg:grid-cols-[1.55fr_0.85fr]">
         <section aria-labelledby="capabilities-heading" className="space-y-4">

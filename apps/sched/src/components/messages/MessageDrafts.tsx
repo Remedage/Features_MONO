@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { useAlert } from '../../../../../packages/ui-kit/src/components/alert-toast'
 import type { Patient, ScheduleEvent } from '../../api/client.ts'
 import { formatDateKey, formatEventTime, timeZoneLabel } from '../../api/schedule.ts'
 import type { EventPlacement } from '../../types/scheduler.ts'
@@ -17,22 +18,19 @@ type PatientContactFormProps = {
 }
 
 function PatientContactForm({ patient, onSave }: PatientContactFormProps) {
+  const alert = useAlert()
   const [email, setEmail] = useState(patient.email ?? '')
   const [emailConsent, setEmailConsent] = useState(patient.emailConsent)
   const [isSaving, setIsSaving] = useState(false)
-  const [status, setStatus] = useState('')
-  const [error, setError] = useState('')
 
   async function saveContact(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setIsSaving(true)
-    setStatus('')
-    setError('')
     try {
       await onSave(patient.id, email.trim(), emailConsent)
-      setStatus('Contact and consent saved.')
+      alert.success('Contact and consent saved.')
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : 'Patient contact could not be saved.')
+      alert.error(saveError instanceof Error ? saveError.message : 'Patient contact could not be saved.')
     } finally {
       setIsSaving(false)
     }
@@ -47,7 +45,7 @@ function PatientContactForm({ patient, onSave }: PatientContactFormProps) {
         <span>The patient has agreed to email appointment reminders.</span>
       </label>
       <div className="patient-contact-actions">
-        <span role={error ? 'alert' : 'status'}>{error || status || (patient.emailConsent && patient.emailConsentAt ? 'Consent is recorded for this address.' : 'Email reminders require the patient’s consent.')}</span>
+        <span role="status">{patient.emailConsent && patient.emailConsentAt ? 'Consent is recorded for this address.' : 'Email reminders require the patient’s consent.'}</span>
         <button className="secondary-button" type="submit" disabled={isSaving}>{isSaving ? 'Saving…' : 'Save contact'}</button>
       </div>
     </form>

@@ -3,6 +3,7 @@ import { Camera, ChevronRight, FileImage, Search, UserPlus, X } from "lucide-rea
 import { Link, useSearchParams } from "react-router"
 import { api, type Patient, type PatientInput } from "@/api"
 import { useAuth } from "@/components/AuthContext"
+import { useAlert } from "../../../../../packages/ui-kit/src/components/alert-toast"
 
 const inputClass = "w-full rounded-lg border border-input bg-background px-3.5 py-2.5 text-sm text-foreground shadow-sm outline-none transition focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
 const secondaryButtonClass = "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-border bg-background px-3.5 py-2 text-sm font-semibold text-foreground transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-wait disabled:opacity-60"
@@ -13,17 +14,16 @@ export function Patients() {
   const [searchParams] = useSearchParams()
   const { user } = useAuth()
   const canWrite = user?.can_write ?? false
+  const alert = useAlert()
   const [patients, setPatients] = useState<Patient[]>([])
   const [query, setQuery] = useState("")
   const [creating, setCreating] = useState(() => canWrite && searchParams.get("create") === "true")
-  const [error, setError] = useState("")
   const [loadingPatients, setLoadingPatients] = useState(true)
   const [busy, setBusy] = useState(false)
   const [scanning, setScanning] = useState(false)
   const [scanMessage, setScanMessage] = useState("")
   const [cameraOpen, setCameraOpen] = useState(false)
   const [cameraActive, setCameraActive] = useState(false)
-  const [cameraError, setCameraError] = useState("")
   const formRef = useRef<HTMLFormElement>(null)
   const scanInputRef = useRef<HTMLInputElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -32,11 +32,10 @@ export function Patients() {
   /** Loads or searches the patient list and exposes a useful loading state. */
   async function loadPatients(search = query) {
     setLoadingPatients(true)
-    setError("")
     try {
       setPatients(await api.patients(search))
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load patients")
+      alert.error(cause instanceof Error ? cause.message : "Could not load patients")
     } finally {
       setLoadingPatients(false)
     }
@@ -46,16 +45,15 @@ export function Patients() {
     let active = true
     api.patients()
       .then(records => { if (active) setPatients(records) })
-      .catch(cause => { if (active) setError(cause instanceof Error ? cause.message : "Could not load patients") })
+      .catch(cause => { if (active) alert.error(cause instanceof Error ? cause.message : "Could not load patients") })
       .finally(() => { if (active) setLoadingPatients(false) })
     return () => { active = false }
-  }, [])
+  }, [alert])
 
   /** Creates a patient from the reviewed intake form and refreshes the list. */
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setBusy(true)
-    setError("")
     const form = new FormData(event.currentTarget)
     const values = Object.fromEntries(Array.from(form.entries()).filter(([, value]) => value !== "")) as Record<string, FormDataEntryValue>
     const { reception_notes, ...data } = values
@@ -69,8 +67,9 @@ export function Patients() {
       setQuery("")
       setScanMessage("")
       await loadPatients("")
+      alert.success("Patient created.")
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not create patient")
+      alert.error(cause instanceof Error ? cause.message : "Could not create patient")
     } finally {
       setBusy(false)
     }
@@ -80,8 +79,6 @@ export function Patients() {
   async function scanDocument(file?: File) {
     if (!file) return
     setScanning(true)
-    setError("")
-    setCameraError("")
     setScanMessage("")
     try {
       const { fields } = await api.scanIntakeDocument(file)
@@ -94,11 +91,13 @@ export function Patients() {
           filledCount += 1
         }
       }
-      setScanMessage(filledCount
+      const message = filledCount
         ? `Review the ${filledCount} suggested field${filledCount === 1 ? "" : "s"} before saving.`
-        : "No labeled patient details were detected. Try a clearer scan or enter the details manually.")
+        : "No labeled patient details were detected. Try a clearer scan or enter the details manually."
+      setScanMessage(message)
+      alert.info(message)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not read the scanned document")
+      alert.error(cause instanceof Error ? cause.message : "Could not read the scanned document")
     } finally {
       setScanning(false)
       if (scanInputRef.current) scanInputRef.current.value = ""
@@ -107,9 +106,8 @@ export function Patients() {
 
   /** Requests the camera only after staff choose to start camera scanning. */
   function openCamera() {
-    setCameraError("")
     if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError("Camera scanning is unavailable in this browser. Choose an image file instead.")
+      alert.error("Camera scanning is unavailable in this browser. Choose an image file instead.")
       return
     }
     setCameraOpen(true)
@@ -150,7 +148,7 @@ export function Patients() {
         if (cancelled) return
         setCameraOpen(false)
         setCameraActive(false)
-        setCameraError(cause instanceof Error && cause.name === "NotAllowedError"
+        alert.error(cause instanceof Error && cause.name === "NotAllowedError"
           ? "Camera access was blocked. Allow camera access in your browser, then try again."
           : "Could not start the camera. Check that a camera is connected and available.")
       }
@@ -171,7 +169,7 @@ export function Patients() {
   function captureCameraFrame() {
     const video = videoRef.current
     if (!video || video.videoWidth === 0 || video.videoHeight === 0) {
-      setCameraError("The camera preview is not ready yet. Wait a moment and try again.")
+      alert.error("The camera preview is not ready yet. Wait a moment and try again.")
       return
     }
 
@@ -182,13 +180,13 @@ export function Patients() {
     canvas.height = Math.round(video.videoHeight * scale)
     const context = canvas.getContext("2d")
     if (!context) {
-      setCameraError("Could not capture the camera image. Try choosing an image file instead.")
+      alert.error("Could not capture the camera image. Try choosing an image file instead.")
       return
     }
     context.drawImage(video, 0, 0, canvas.width, canvas.height)
     canvas.toBlob(blob => {
       if (!blob) {
-        setCameraError("Could not create an image from the camera. Try again or choose an image file.")
+        alert.error("Could not create an image from the camera. Try again or choose an image file.")
         return
       }
       const file = new File([blob], `camera-scan-${Date.now()}.jpg`, { type: "image/jpeg" })
@@ -202,7 +200,6 @@ export function Patients() {
     if (creating) closeCamera()
     setCreating(value => !value)
     setScanMessage("")
-    setCameraError("")
   }
 
   return (
@@ -218,8 +215,6 @@ export function Patients() {
           {creating ? "Close intake" : "New patient"}
         </button>}
       </header>
-
-      {error && <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">{error}</p>}
 
       {creating && (
         <form ref={formRef} onSubmit={submit} className="space-y-6 rounded-2xl border border-border bg-card p-5 shadow-sm sm:p-7">
@@ -261,7 +256,6 @@ export function Patients() {
                 </div>
               </div>
             )}
-            {cameraError && <p role="alert" className="mt-3 text-sm text-destructive">{cameraError}</p>}
             {scanning && <p role="status" className="mt-3 text-sm text-muted-foreground">Reading scan and filling suggested details...</p>}
             {scanMessage && <p role="status" className="mt-3 text-sm font-medium text-primary">{scanMessage}</p>}
           </section>

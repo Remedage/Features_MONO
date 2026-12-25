@@ -1,9 +1,9 @@
 import { BrowserRouter, Link, Navigate, Route, Routes, useNavigate } from "react-router"
 import { useEffect } from "react"
 import type { ReactNode } from "react"
-import { useState } from "react"
 import { AuthProvider, useAuth } from "@/components/AuthContext"
 import { PLATFORM_API } from "@/api"
+import { useAlert } from "../../../packages/ui-kit/src/components/alert-toast"
 import { FeatureNav } from "../../../packages/ui-kit/src/components/feature-nav.tsx"
 import { DASH } from "@/components/Dash/Dash"
 import { Patients } from "@/components/pages/Patients"
@@ -30,16 +30,15 @@ function PortalLoginRedirect() {
 function AppRoutes() {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
-  const [signOutError, setSignOutError] = useState("")
+  const alert = useAlert()
 
   /** Ends the session and returns the staff member to the sign-in page. */
   async function signOut() {
-    setSignOutError("")
     try {
       await logout()
       navigate("/login", { replace: true })
     } catch {
-      setSignOutError("Could not sign out. Check the API connection and try again.")
+      alert.error("Could not sign out. Check the API connection and try again.")
     }
   }
 
@@ -59,7 +58,6 @@ function AppRoutes() {
       </nav>
     </header>
     <main className="mx-auto min-h-[calc(100vh-73px)] max-w-7xl px-4 py-8 sm:px-8 sm:py-10">
-      {signOutError && <p role="alert" className="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{signOutError}</p>}
       <Routes>
         <Route path="/login" element={<PortalLoginRedirect />} />
         <Route path="/" element={<RequireAuth><DASH /></RequireAuth>} />

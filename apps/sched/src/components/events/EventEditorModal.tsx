@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
 import type { EventInput, Patient, ScheduleCategory, ScheduleEvent, ScheduleKind, ScheduleTemplate } from '../../api/client.ts'
 import { TIME_ZONES, wallTimeCandidates } from '../../api/schedule.ts'
+import { useAlert } from '../../../../../packages/ui-kit/src/components/alert-toast'
 import { DURATIONS, KINDS, formatDuration, minutesSinceMidnight } from '../../lib/schedule-ui.ts'
 
 type EventEditorModalProps = {
@@ -10,7 +11,6 @@ type EventEditorModalProps = {
   patients: Patient[]
   categories: ScheduleCategory[]
   templates: ScheduleTemplate[]
-  formError: string
   templateNotice: string
   showCategoryForm: boolean
   minimumDate?: string
@@ -27,6 +27,15 @@ type EventEditorModalProps = {
   onShowCategoryForm: (show: boolean) => void
 }
 
+
+function DstGapNotice() {
+  const alert = useAlert()
+  useEffect(() => {
+    alert.error('That local time does not exist because clocks move forward. Choose another time.')
+  }, [alert])
+  return null
+}
+
 function initials(name: string) {
   return name.split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase()
 }
@@ -38,7 +47,6 @@ export function EventEditorModal({
   patients,
   categories,
   templates,
-  formError,
   templateNotice,
   showCategoryForm,
   minimumDate,
@@ -144,11 +152,10 @@ export function EventEditorModal({
               const ambiguous = wallTimeCandidates(draft.localDate, draft.localTime, draft.timeZone).length > 1
               return ambiguous ? <label className="form-field"><span>Repeated daylight-saving time</span><select value={draft.fold} onChange={(event) => setDraft({ ...draft, fold: Number(event.target.value) })}><option value={0}>Earlier occurrence</option><option value={1}>Later occurrence</option></select></label> : null
             } catch {
-              return <p className="form-error" role="alert">That local time does not exist because clocks move forward. Choose another time.</p>
+              return <DstGapNotice />
             }
           })()}
           <label className="form-field full-field"><span>Care notes or medication instructions <small>Optional</small></span><textarea rows={2} maxLength={500} placeholder="Use the clinician-provided plan. Avoid unnecessary personal details." value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} /></label>
-          {formError && <p className="form-error" role="alert">{formError}</p>}
           <div className="modal-actions">
             {editingEvent
               ? <button className="delete-button" type="button" onClick={onDelete}>Delete event</button>

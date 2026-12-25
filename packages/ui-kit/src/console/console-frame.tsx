@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react"
+import { useAlert } from "../components/alert-toast"
 import { createConsoleApi, ConsoleApiError, type AnyConsoleApi } from "./api"
-import type { ConsoleMessage, ConsoleSession } from "./types"
+import type { ConsoleSession } from "./types"
 
 export interface ConsoleContext {
   api: AnyConsoleApi
   session: ConsoleSession
   csrf: string
-  message: ConsoleMessage | null
-  setMessage: (message: ConsoleMessage | null) => void
   reload: () => Promise<void>
   runAction: (action: () => Promise<unknown>, successMessage: string) => Promise<boolean>
 }
@@ -43,11 +42,11 @@ export function ConsoleFrame({
   brandMark?: boolean
   children: (context: ConsoleContext) => ReactNode
 }) {
+  const alert = useAlert()
   const [api] = useState(() => (createApi ?? createConsoleApi)(apiBaseUrl))
   const [session, setSession] = useState<ConsoleSession | null>(null)
   const [loading, setLoading] = useState(true)
   const [unavailable, setUnavailable] = useState<string | null>(null)
-  const [message, setMessage] = useState<ConsoleMessage | null>(null)
 
   const load = useCallback(async () => {
     const current = await api.getSession()
@@ -72,17 +71,16 @@ export function ConsoleFrame({
   }, [load])
 
   const runAction = useCallback(async (action: () => Promise<unknown>, successMessage: string): Promise<boolean> => {
-    setMessage(null)
     try {
       await action()
       await load()
-      setMessage({ text: successMessage, tone: "success" })
+      alert.success(successMessage)
       return true
     } catch (error) {
-      setMessage({ text: errorText(error), tone: "error" })
+      alert.error(errorText(error))
       return false
     }
-  }, [load])
+  }, [alert, load])
 
   const authLoginUrl = `${apiBaseUrl}/auth/login?return_to=${encodeURIComponent(window.location.origin)}`
 
@@ -92,7 +90,7 @@ export function ConsoleFrame({
       const result = await api.logout(session.csrf_token, window.location.origin)
       window.location.assign(result.logout_url)
     } catch (error) {
-      setMessage({ text: errorText(error), tone: "error" })
+      alert.error(errorText(error))
     }
   }
 
@@ -139,12 +137,7 @@ export function ConsoleFrame({
           </button>
         </div>
       </header>
-      {message && (
-        <p className={`mb-4 rounded-lg border px-4 py-2 text-sm ${message.tone === "error" ? "border-red-200 bg-red-50 text-red-700" : message.tone === "success" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-border bg-muted text-foreground"}`}>
-          {message.text}
-        </p>
-      )}
-      {children({ api, session, csrf: session.csrf_token, message, setMessage, reload: load, runAction })}
+      {children({ api, session, csrf: session.csrf_token, reload: load, runAction })}
     </>
   ) : unavailable ? (
     <section className="rounded-xl border border-border bg-card p-8">

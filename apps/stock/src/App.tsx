@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from "react"
+import { useAlert } from "../../../packages/ui-kit/src/components/alert-toast"
 import { stockApi, StockApiError } from "./api/stock"
 import { Shell } from "./components/Shell"
-import { StatusMessage } from "./components/StatusMessage"
 import { Equipment } from "./features/Equipment"
 import { Inventory } from "./features/Inventory"
 import { Ledger } from "./features/Ledger"
 import { LoginPage } from "./features/LoginPage"
 import { Drugs } from "./features/Drugs"
-import type { PlatformSession, StockMessage } from "./types"
+import type { PlatformSession } from "./types"
 
 type Tab = "inventory" | "drugs" | "equipment" | "ledger"
 
@@ -23,10 +23,10 @@ function errorText(error: unknown): string {
 }
 
 export function App() {
+  const alert = useAlert()
   const [session, setSession] = useState<PlatformSession | null>(null)
   const [loading, setLoading] = useState(true)
   const [unavailable, setUnavailable] = useState<string | null>(null)
-  const [message, setMessage] = useState<StockMessage | null>(null)
   const [tab, setTab] = useState<Tab>("inventory")
   const [refreshKey, setRefreshKey] = useState(0)
 
@@ -49,17 +49,16 @@ export function App() {
   }, [])
 
   const runAction = useCallback(async (action: () => Promise<unknown>, successMessage: string): Promise<boolean> => {
-    setMessage(null)
     try {
       await action()
       setRefreshKey((key) => key + 1)
-      setMessage({ text: successMessage, tone: "success" })
+      alert.success(successMessage)
       return true
     } catch (error) {
-      setMessage({ text: errorText(error), tone: "error" })
+      alert.error(errorText(error))
       return false
     }
-  }, [])
+  }, [alert])
 
   const activeHospital = session?.hospitals.find((hospital) => hospital.id === session.active_hospital?.id)
   const stockGrant = activeHospital?.services.find((service) => service.service_code === "stock" && service.is_enabled)
@@ -82,7 +81,7 @@ export function App() {
       </section>
     )
   } else if (!session || !session.active_hospital) {
-    body = <LoginPage message={message} />
+    body = <LoginPage />
   } else if (!hasAccess) {
     body = (
       <section className="card login-card">
@@ -94,7 +93,6 @@ export function App() {
   } else {
     body = (
       <>
-        <StatusMessage message={message} />
         <nav className="tab-bar" aria-label="StockManager sections">
           {tabs.map((item) => (
             <button

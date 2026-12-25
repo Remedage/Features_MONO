@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { useAlert } from "../../../../../packages/ui-kit/src/components/alert-toast"
 import { API_BASE_URL, platformFetch } from "../../api-base"
 
 type PreviewField = {
@@ -38,6 +39,7 @@ export function WorkflowPreview({ workflowId, token, onClose }: {
   token: string
   onClose: () => void
 }) {
+  const alert = useAlert()
   const [state, setState] = useState<{ status: "loading" | "error" | "ready"; data?: ExpandedWorkflow; message?: string }>(
     { status: "loading" },
   )
@@ -54,10 +56,14 @@ export function WorkflowPreview({ workflowId, token, onClose }: {
       })
       .then((data) => { if (!controller.signal.aborted) setState({ status: "ready", data }) })
       .catch((reason: unknown) => {
-        if (!controller.signal.aborted) setState({ status: "error", message: reason instanceof Error ? reason.message : "Could not load the workflow preview." })
+        if (!controller.signal.aborted) {
+          const message = reason instanceof Error ? reason.message : "Could not load the workflow preview."
+          alert.error(message)
+          setState({ status: "error", message })
+        }
       })
     return () => controller.abort()
-  }, [token, workflowId])
+  }, [alert, token, workflowId])
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-label="Workflow preview">
@@ -67,7 +73,7 @@ export function WorkflowPreview({ workflowId, token, onClose }: {
           <button type="button" onClick={onClose} className="rounded-lg border px-3 py-2 text-sm font-medium hover:bg-slate-50">Close</button>
         </div>
         {state.status === "loading" && <p role="status" className="text-sm text-muted-foreground">Loading workflow preview…</p>}
-        {state.status === "error" && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{state.message}</p>}
+        {state.status === "error" && <p role="status" className="text-sm text-muted-foreground">Preview unavailable. Close and try again.</p>}
         {state.status === "ready" && state.data && (
           <div className="space-y-6">
             <header className="space-y-1 border-b pb-4">

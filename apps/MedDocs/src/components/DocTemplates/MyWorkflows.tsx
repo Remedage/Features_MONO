@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { Link } from "react-router"
+import { useAlert } from "../../../../../packages/ui-kit/src/components/alert-toast"
 import { API_BASE_URL, platformFetch } from "../../api-base"
 import { useAuth } from "../auth-context"
 import { WorkflowPreview } from "./WorkflowPreview"
@@ -33,6 +34,7 @@ type WorkflowListState = { token: string; requestId: number } & (
 
 /** My Workflows page: lists owner-scoped workflows and resolves their template names for display. */
 export function MyWorkflows() {
+  const alert = useAlert()
   const { idToken, setIdToken } = useAuth()
   const [listState, setListState] = useState<WorkflowListState | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
@@ -87,6 +89,7 @@ export function MyWorkflows() {
           const message = error instanceof TypeError
             ? "Could not reach the backend. Check the connection and try again."
             : error instanceof Error ? error.message : "Could not load your workflows."
+          alert.error(message)
           setListState({ token, requestId: reloadKey, status: "error", message })
         }
       }
@@ -94,7 +97,7 @@ export function MyWorkflows() {
 
     void loadWorkflows()
     return () => controller.abort()
-  }, [idToken, reloadKey, setIdToken])
+  }, [alert, idToken, reloadKey, setIdToken])
 
   const currentListState = idToken && listState?.token === idToken && listState.requestId === reloadKey
     ? listState
@@ -114,9 +117,9 @@ export function MyWorkflows() {
       {!idToken && <p role="status" className="rounded-xl border bg-white p-6 text-sm text-muted-foreground">Sign in from the top navigation to view your saved workflows.</p>}
       {idToken && !currentListState && <p role="status" className="text-sm text-muted-foreground">Loading your workflows…</p>}
       {idToken && currentListState?.status === "error" && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-800" role="alert">
-          <p>{currentListState.message}</p>
-          <button type="button" onClick={() => setReloadKey((current) => current + 1)} className="rounded-lg border border-red-300 bg-white px-3 py-2 font-medium hover:bg-red-100">Try again</button>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white p-5 text-sm text-muted-foreground">
+          <p>Workflows could not be loaded.</p>
+          <button type="button" onClick={() => setReloadKey((current) => current + 1)} className="rounded-lg border px-3 py-2 font-medium hover:bg-slate-50">Try again</button>
         </div>
       )}
       {idToken && currentListState?.status === "ready" && currentListState.workflows.length === 0 && (
