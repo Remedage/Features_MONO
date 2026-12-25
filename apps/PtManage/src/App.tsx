@@ -66,6 +66,12 @@ function AppRoutes() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </main>
+    <footer className="border-t border-slate-200 bg-white">
+      <div className="mx-auto flex max-w-7xl flex-col gap-2 px-5 py-5 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+        <span>PtManage · Patient records and care workflows</span>
+        <span>Powered by Remedage</span>
+      </div>
+    </footer>
   </div>
 }
 

@@ -14,7 +14,6 @@ type ScheduleSidebarProps = {
   visiblePatientIds: Set<string>
   showPatientForm: boolean
   newPatientName: string
-  patientError: string
   onViewChange: (view: View) => void
   onToggleSidebar: () => void
   onOpenToday: () => void
@@ -44,7 +43,6 @@ export function ScheduleSidebar({
   visiblePatientIds,
   showPatientForm,
   newPatientName,
-  patientError,
   onViewChange,
   onToggleSidebar,
   onOpenToday,
@@ -62,7 +60,7 @@ export function ScheduleSidebar({
       <div className="sidebar-brand-row">
         <a className="brand" href="/" onClick={(event) => event.preventDefault()}>
           <span className="brand-mark" aria-hidden="true"><span /></span>
-          <span className="brand-name">remedage<span>care schedule</span></span>
+          <span className="brand-name">Scheduler<span>Care schedule</span></span>
         </a>
         <button type="button" className="sidebar-collapse-button" aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={onToggleSidebar}>
           <span aria-hidden="true">{isCollapsed ? '»' : '«'}</span>

@@ -9,10 +9,17 @@ function plusDays(day: string, days: number): string {
   return date.toISOString().slice(0, 10)
 }
 
-export function Drugs({ refreshKey }: { refreshKey: number }) {
+interface DrugsProps {
+  canWrite: boolean
+  refreshKey: number
+  runAction: (action: () => Promise<unknown>, successMessage: string) => Promise<boolean>
+}
+
+export function Drugs({ canWrite, refreshKey, runAction }: DrugsProps) {
   const [batches, setBatches] = useState<DrugBatch[] | null>(null)
   const [today, setToday] = useState("")
   const [expiringOnly, setExpiringOnly] = useState(true)
+  const [busyBatchId, setBusyBatchId] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
@@ -34,6 +41,20 @@ export function Drugs({ refreshKey }: { refreshKey: number }) {
   const in30 = today ? plusDays(today, 30) : ""
   const expired = rows.filter((batch) => batch.expiry_date && batch.expiry_date < today)
   const expiringSoon = rows.filter((batch) => batch.expiry_date && batch.expiry_date >= today && batch.expiry_date <= in30)
+
+  const quickAdjust = async (batch: DrugBatch, delta: number) => {
+    if (!canWrite || busyBatchId) return
+    setBusyBatchId(batch.id)
+    await runAction(
+      () => stockApi.adjust(batch.item_id, {
+        quantity: delta,
+        reason: delta > 0 ? "Quick batch stock increase" : "Quick batch stock decrease",
+        batch_id: batch.id,
+      }),
+      delta > 0 ? "One unit added to batch." : "One unit removed from batch.",
+    )
+    setBusyBatchId(null)
+  }
 
   return (
     <section className="card section">
@@ -81,7 +102,31 @@ export function Drugs({ refreshKey }: { refreshKey: number }) {
                       {expiredBatch && <span className="badge badge-danger"> expired</span>}
                       {soonBatch && !expiredBatch && <span className="badge badge-warn"> ≤30d</span>}
                     </td>
-                    <td className="num">{fmtQty(batch.quantity_on_hand)}{batch.item_unit ? ` ${batch.item_unit}` : ""}</td>
+                    <td className="num">
+                      <span className="quantity-cell">
+                        <span>{fmtQty(batch.quantity_on_hand)}{batch.item_unit ? ` ${batch.item_unit}` : ""}</span>
+                        {canWrite && (
+                          <span className="quick-adjust" aria-label={`Quick adjustment for batch ${batch.batch_number}`}>
+                            <button
+                              type="button"
+                              className="quick-button"
+                              disabled={busyBatchId === batch.id || batch.quantity_on_hand <= 0}
+                              onClick={() => void quickAdjust(batch, -1)}
+                              aria-label={`Decrease batch ${batch.batch_number} by one`}
+                              title="Decrease by 1"
+                            >−</button>
+                            <button
+                              type="button"
+                              className="quick-button"
+                              disabled={busyBatchId === batch.id}
+                              onClick={() => void quickAdjust(batch, 1)}
+                              aria-label={`Increase batch ${batch.batch_number} by one`}
+                              title="Increase by 1"
+                            >+</button>
+                          </span>
+                        )}
+                      </span>
+                    </td>
                     <td className="num">{batch.unit_cost !== null ? fmtQty(batch.unit_cost) : "—"}</td>
                     <td>{fmtDate(batch.received_at)}</td>
                   </tr>

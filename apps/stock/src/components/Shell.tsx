@@ -14,7 +14,7 @@ export function Shell({ session, children }: ShellProps) {
     <div className="page-shell">
       <FeatureNav platformApiUrl={PLATFORM_API} current="stock" />
       <header className="topbar">
-        <a className="brand" href="/" aria-label="StockManager home">Remedage<span>.</span></a>
+        <a className="brand" href="/" aria-label="StockManager home">StockManager</a>
         <span className="topbar-label">StockManager</span>
         <span className="topbar-hospital">{hospitalName}</span>
         <nav className="topbar-nav">
@@ -23,7 +23,10 @@ export function Shell({ session, children }: ShellProps) {
         </nav>
       </header>
       <main className="main-content">{children}</main>
-      <footer className="footer">Hospital inventory · products, drugs, and equipment</footer>
+      <footer className="footer">
+        <span>Hospital inventory · products, drugs, and equipment</span>
+        <span>Powered by Remedage</span>
+      </footer>
     </div>
   )
 }

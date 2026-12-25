@@ -25,6 +25,7 @@ export function Inventory({ canWrite, refreshKey, runAction }: InventoryProps) {
   const [selected, setSelected] = useState<ItemDetail | null>(null)
   const [action, setAction] = useState<"receive" | "issue" | "adjust" | "edit" | null>(null)
   const [today, setToday] = useState("")
+  const [busyItemId, setBusyItemId] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -76,6 +77,20 @@ export function Inventory({ canWrite, refreshKey, runAction }: InventoryProps) {
 
   const isLow = (item: StockItem) =>
     item.kind === "product" && item.reorder_level !== null && item.on_hand <= item.reorder_level
+
+  const quickAdjust = async (item: StockItem, delta: number) => {
+    if (!canWrite || item.kind !== "product" || busyItemId) return
+    setBusyItemId(item.id)
+    const ok = await runAction(
+      () => stockApi.adjust(item.id, {
+        quantity: delta,
+        reason: delta > 0 ? "Quick stock increase" : "Quick stock decrease",
+      }),
+      delta > 0 ? "One unit added." : "One unit removed.",
+    )
+    setBusyItemId(null)
+    if (ok) await load()
+  }
 
   return (
     <section>
@@ -162,10 +177,34 @@ export function Inventory({ canWrite, refreshKey, runAction }: InventoryProps) {
                     <td>{kindLabels[item.kind]}</td>
                     <td>{item.category ?? "—"}</td>
                     <td className="num">
-                      {item.kind === "equipment"
-                        ? `${item.on_hand} in service · ${item.total_units} units`
-                        : `${fmtQty(item.on_hand)}${item.unit ? ` ${item.unit}` : ""}`}
-                      {isLow(item) && <span className="badge badge-warn"> low</span>}
+                      <span className="quantity-cell">
+                        <span>
+                          {item.kind === "equipment"
+                            ? `${item.on_hand} in service · ${item.total_units} units`
+                            : `${fmtQty(item.on_hand)}${item.unit ? ` ${item.unit}` : ""}`}
+                          {isLow(item) && <span className="badge badge-warn"> low</span>}
+                        </span>
+                        {canWrite && item.kind === "product" && (
+                          <span className="quick-adjust" aria-label={`Quick adjustment for ${item.name}`}>
+                            <button
+                              type="button"
+                              className="quick-button"
+                              disabled={busyItemId === item.id || item.on_hand <= 0}
+                              onClick={(event) => { event.stopPropagation(); void quickAdjust(item, -1) }}
+                              aria-label={`Decrease ${item.name} by one`}
+                              title="Decrease by 1"
+                            >−</button>
+                            <button
+                              type="button"
+                              className="quick-button"
+                              disabled={busyItemId === item.id}
+                              onClick={(event) => { event.stopPropagation(); void quickAdjust(item, 1) }}
+                              aria-label={`Increase ${item.name} by one`}
+                              title="Increase by 1"
+                            >+</button>
+                          </span>
+                        )}
+                      </span>
                     </td>
                     <td>{item.is_active ? "Active" : "Inactive"}</td>
                   </tr>
@@ -380,6 +419,53 @@ function ItemDetailPanel({ detail, today, canWrite, action, setAction, runAction
         <div className="action-row">
           {item.kind !== "equipment" && (
             <>
+              {item.kind === "drug" ? (
+                <>
+                  <button
+                    className="button small secondary"
+                    type="button"
+                    disabled={item.on_hand <= 0}
+                    onClick={() => {
+                      const ok = runAction(
+                        () => stockApi.issue(item.id, { quantity: 1, note: "Quick stock decrease" }),
+                        "One unit removed.",
+                      )
+                      void ok.then((success) => { if (success) void onChanged() })
+                    }}
+                  >−1 unit</button>
+                  <button
+                    className="button small"
+                    type="button"
+                    onClick={() => { setAction(action === "receive" ? null : "receive"); setQuantity("1") }}
+                  >+1 unit</button>
+                </>
+              ) : (
+                <>
+                  <button
+                    className="button small secondary"
+                    type="button"
+                    disabled={item.on_hand <= 0}
+                    onClick={() => {
+                      const ok = runAction(
+                        () => stockApi.adjust(item.id, { quantity: -1, reason: "Quick stock decrease" }),
+                        "One unit removed.",
+                      )
+                      void ok.then((success) => { if (success) void onChanged() })
+                    }}
+                  >−1 unit</button>
+                  <button
+                    className="button small"
+                    type="button"
+                    onClick={() => {
+                      const ok = runAction(
+                        () => stockApi.adjust(item.id, { quantity: 1, reason: "Quick stock increase" }),
+                        "One unit added.",
+                      )
+                      void ok.then((success) => { if (success) void onChanged() })
+                    }}
+                  >+1 unit</button>
+                </>
+              )}
               <button className="button small" type="button" onClick={() => { setAction(action === "receive" ? null : "receive"); reset() }}>Receive</button>
               <button className="button small secondary" type="button" onClick={() => { setAction(action === "issue" ? null : "issue"); reset() }}>Issue / use</button>
               <button className="button small secondary" type="button" onClick={() => { setAction(action === "adjust" ? null : "adjust"); reset() }}>Adjust / write-off</button>

@@ -34,7 +34,7 @@ import { MessageDrafts } from '../components/messages/MessageDrafts.tsx'
 import { MessageAutomationPanel } from '../components/messages/MessageAutomationPanel.tsx'
 import { EventEditorModal } from '../components/events/EventEditorModal.tsx'
 import { PatientImportDialog } from '../components/patients/PatientImportDialog.tsx'
-import { useAlert } from '../../../packages/ui-kit/src/components/alert-toast'
+import { useAlert } from '../../../../packages/ui-kit/src/components/alert-toast'
 import { createBlankDraft, DEFAULT_TIME_ZONE, KINDS } from '../lib/schedule-ui.ts'
 import type { CalendarTab, EventPlacement, View } from '../types/scheduler.ts'
 import '../App.css'
@@ -96,11 +96,15 @@ function Home() {
       .catch((error: unknown) => {
         if (!active) return
         if (error instanceof ApiError && error.status === 401) setUser(null)
-        else ((msg) => { setSessionError(msg); if (msg) alert.error(msg) })(error instanceof Error ? error.message : 'Unable to connect to the scheduler.')
+        else {
+          const message = error instanceof Error ? error.message : 'Unable to connect to the scheduler.'
+          setSessionError(message)
+          if (message) alert.error(message)
+        }
       })
       .finally(() => { if (active) setSessionReady(true) })
     return () => { active = false }
-  }, [sessionAttempt])
+  }, [sessionAttempt, alert])
 
   useEffect(() => {
     if (!user) return
@@ -134,11 +138,13 @@ function Home() {
         setUser(null)
         return
       }
-      ((msg) => { setDataError(msg); if (msg) alert.error(msg) })(error instanceof Error ? error.message : 'Unable to load the patient schedule.')
+      const message = error instanceof Error ? error.message : 'Unable to load the patient schedule.'
+      setDataError(message)
+      if (message) alert.error(message)
     })
 
     return () => { active = false }
-  }, [selectedDate, timeZone, todayKey, user, view, weekDays, monthDateKeys, isWeekViewVisible])
+  }, [selectedDate, timeZone, todayKey, user, view, weekDays, monthDateKeys, isWeekViewVisible, alert])
 
   const placements = useMemo<EventPlacement[]>(() => events.map((event) => {
     const display = eventTimeInZone(event, timeZone)
@@ -250,7 +256,9 @@ function Home() {
       categoryId: template.categoryId,
       durationMinutes: template.durationMinutes,
     }))
-    ((msg) => { setTemplateNotice(msg); if (msg) alert.success(msg) })('Template details added. Assign the patient and confirm the instructions.')
+    const message = 'Template details added. Assign the patient and confirm the instructions.'
+    setTemplateNotice(message)
+    alert.success(message)
   }
 
   async function saveAsTemplate() {
@@ -272,7 +280,9 @@ function Home() {
         durationMinutes: draft.durationMinutes,
       })
       setTemplates((current) => [...current, template])
-      ((msg) => { setTemplateNotice(msg); if (msg) alert.success(msg) })('Template saved to your hospital schedule.')
+      const message = 'Template saved to your hospital schedule.'
+      setTemplateNotice(message)
+      alert.success(message)
       
     } catch (error) {
       alert.error(error instanceof Error ? error.message : 'Template could not be saved.')
@@ -361,7 +371,9 @@ function Home() {
     setActivePatientIds((current) => current === null
       ? null
       : new Set([...current, ...summary.patients.map((patient) => patient.id)]))
-    ((msg) => { setPatientImportNotice(msg); if (msg) alert.info(msg) })(`${summary.created} created · ${summary.updated} updated · ${summary.unchanged} unchanged`)
+    const message = `${summary.created} created · ${summary.updated} updated · ${summary.unchanged} unchanged`
+    setPatientImportNotice(message)
+    alert.info(message)
     setIsPatientImportOpen(false)
   }
 
@@ -458,7 +470,6 @@ function Home() {
         visiblePatientIds={visiblePatientIds}
         showPatientForm={showPatientForm}
         newPatientName={newPatientName}
-        patientError={patientError}
         onViewChange={goToView}
         onToggleSidebar={() => setIsSidebarCollapsed((current) => !current)}
         onOpenToday={openToday}
@@ -572,7 +583,11 @@ function Home() {
           </section>
         )}
 
-        <footer className="page-footer"><span>Coordinated care, thoughtfully planned.</span><span>Each event retains its IANA time zone</span></footer>
+        <footer className="page-footer">
+          <span>Coordinated care, thoughtfully planned.</span>
+          <span>Each event retains its IANA time zone</span>
+          <span>Powered by Remedage</span>
+        </footer>
       </main>
 
       {calendarPopup === 'day' && (

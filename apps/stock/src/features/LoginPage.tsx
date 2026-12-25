@@ -5,7 +5,7 @@ export function LoginPage() {
     <section className="card login-card">
       <div className="login-mark" aria-hidden="true">S</div>
       <p className="eyebrow">Secure staff access</p>
-      <h1>Remedage StockManager</h1>
+      <h1>StockManager</h1>
       <p className="lead">Sign in through the staff portal to manage your hospital's inventory.</p>
       <a className="button login-button" href={stockApi.loginUrl()}>Sign in</a>
       <div className="login-links">

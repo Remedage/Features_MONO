@@ -106,7 +106,7 @@ export function App() {
           ))}
         </nav>
         {tab === "inventory" && <Inventory canWrite={canWrite} refreshKey={refreshKey} runAction={runAction} />}
-        {tab === "drugs" && <Drugs refreshKey={refreshKey} />}
+        {tab === "drugs" && <Drugs canWrite={canWrite} refreshKey={refreshKey} runAction={runAction} />}
         {tab === "equipment" && <Equipment canWrite={canWrite} refreshKey={refreshKey} runAction={runAction} />}
         {tab === "ledger" && <Ledger refreshKey={refreshKey} />}
       </>
