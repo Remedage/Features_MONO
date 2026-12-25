@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 import db
 import settings
 
-SERVICE_CODES = frozenset({"meddocs", "ptmanage", "scheduler"})
+SERVICE_CODES = frozenset({"meddocs", "ptmanage", "scheduler", "stock"})
 ROLE_CODES = frozenset({"doctor_nurse", "admin"})
 _jwks_client: jwt.PyJWKClient | None = None
 

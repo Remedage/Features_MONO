@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react"
 
-export type FeatureServiceCode = "meddocs" | "ptmanage" | "scheduler"
+export type FeatureServiceCode = "meddocs" | "ptmanage" | "scheduler" | "stock"
 
 const SERVICE_LABELS: Record<FeatureServiceCode, string> = {
   meddocs: "MedDocs",
   ptmanage: "PtManage",
   scheduler: "Scheduler",
+  stock: "StockManager",
 }
 
 type SessionNav = {
