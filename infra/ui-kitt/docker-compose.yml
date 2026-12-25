@@ -51,6 +51,23 @@ services:
       timeout: 5s
       retries: 12
 
+  stock-db:
+    image: postgres:19-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: stock
+      POSTGRES_USER: stock_app
+      POSTGRES_PASSWORD: ${STOCK_DB_PASSWORD:?Set STOCK_DB_PASSWORD in infra/ui-kitt/.env}
+    ports:
+      - "127.0.0.1:${STOCK_DB_PORT:-5435}:5432"
+    volumes:
+      - stock-db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stock_app -d stock"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
   platform-db:
     image: postgres:19-alpine
     restart: unless-stopped
@@ -72,4 +89,5 @@ volumes:
   meddocs-db-data:
   ptmanage-db-data:
   scheduler-db-data:
+  stock-db-data:
   platform-db-data:

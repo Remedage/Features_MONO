@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { useAlert } from '../../../../../packages/ui-kit/src/components/alert-toast'
 import { api, type MessageDelivery, type ReminderSettings } from '../../api/client.ts'
 
 function formatScheduledAt(delivery: MessageDelivery) {
@@ -28,14 +29,13 @@ function statusLabel(status: MessageDelivery['status']) {
 }
 
 export function MessageAutomationPanel() {
+  const alert = useAlert()
   const [settings, setSettings] = useState<ReminderSettings | null>(null)
   const [deliveries, setDeliveries] = useState<MessageDelivery[]>([])
   const [automationEnabled, setAutomationEnabled] = useState(false)
   const [leadHours, setLeadHours] = useState(24)
   const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
 
   useEffect(() => {
     let active = true
@@ -48,16 +48,14 @@ export function MessageAutomationPanel() {
         setDeliveries(nextDeliveries)
       })
       .catch((loadError: unknown) => {
-        if (active) setError(loadError instanceof Error ? loadError.message : 'Messaging settings could not be loaded.')
+        if (active) alert.error(loadError instanceof Error ? loadError.message : 'Messaging settings could not be loaded.')
       })
       .finally(() => { if (active) setIsLoading(false) })
     return () => { active = false }
-  }, [])
+  }, [alert])
 
   async function saveSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setError('')
-    setNotice('')
     setIsSaving(true)
     try {
       const updated = await api.updateReminderSettings({ automationEnabled, leadHours })
@@ -66,9 +64,9 @@ export function MessageAutomationPanel() {
       setAutomationEnabled(updated.automationEnabled)
       setLeadHours(updated.leadHours)
       setDeliveries(latestDeliveries)
-      setNotice(updated.automationEnabled ? 'Email reminders are enabled.' : 'Email reminders are paused.')
+      alert.success(updated.automationEnabled ? 'Email reminders are enabled.' : 'Email reminders are paused.')
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : 'Messaging settings could not be saved.')
+      alert.error(saveError instanceof Error ? saveError.message : 'Messaging settings could not be saved.')
     } finally {
       setIsSaving(false)
     }
@@ -110,8 +108,6 @@ export function MessageAutomationPanel() {
           {isSaving ? 'Saving…' : 'Save settings'}
         </button>
       </form>
-      {error && <p className="message-automation-error" role="alert">{error}</p>}
-      {notice && <p className="message-automation-notice" role="status">{notice}</p>}
 
       <div className="message-delivery-list">
         <div className="message-delivery-list-heading"><h4>Recent reminders</h4><span>{deliveries.length}</span></div>

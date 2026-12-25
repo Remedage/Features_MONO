@@ -4,12 +4,14 @@ export const serviceNames: Record<ServiceCode, string> = {
   meddocs: "MedDocs",
   ptmanage: "PtManage",
   scheduler: "Scheduler",
+  stock: "StockManager",
 }
 
 export const serviceDescriptions: Record<ServiceCode, string> = {
   meddocs: "Reusable documentation flows",
   ptmanage: "Patient records and documents",
   scheduler: "Appointments and schedules",
+  stock: "Inventory, drugs, and equipment tracking",
 }
 
 export const roleOptions: Array<{ value: RoleCode; label: string }> = [

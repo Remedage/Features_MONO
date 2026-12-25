@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useAlert } from '../../../../../packages/ui-kit/src/components/alert-toast'
 import { api, type PatientImportSummary } from '../../api/client.ts'
 
 type PatientImportDialogProps = {
@@ -7,16 +8,16 @@ type PatientImportDialogProps = {
 }
 
 export function PatientImportDialog({ onClose, onImported }: PatientImportDialogProps) {
-  const [error, setError] = useState('')
+  const alert = useAlert()
   const [isSyncing, setIsSyncing] = useState(false)
 
   async function syncPatients() {
     setIsSyncing(true)
-    setError('')
     try {
       onImported(await api.syncPtManagePatients())
+      alert.success('Patient references synced.')
     } catch (syncError) {
-      setError(syncError instanceof Error ? syncError.message : 'PtManage patients could not be synchronized.')
+      alert.error(syncError instanceof Error ? syncError.message : 'PtManage patients could not be synchronized.')
     } finally {
       setIsSyncing(false)
     }
@@ -30,7 +31,6 @@ export function PatientImportDialog({ onClose, onImported }: PatientImportDialog
           <button type="button" className="patient-import-close" aria-label="Close patient sync dialog" onClick={onClose}>×</button>
         </div>
         <p className="patient-import-intro">Refresh this hospital schedule with patient references from PtManage. Scheduler receives each stable patient ID and display name only.</p>
-        {error && <div className="form-error patient-import-error" role="alert">{error}</div>}
         <div className="patient-import-actions">
           <button type="button" className="secondary-button" onClick={onClose} disabled={isSyncing}>Cancel</button>
           <button type="button" className="primary-button" onClick={syncPatients} disabled={isSyncing}>

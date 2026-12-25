@@ -34,6 +34,7 @@ import { MessageDrafts } from '../components/messages/MessageDrafts.tsx'
 import { MessageAutomationPanel } from '../components/messages/MessageAutomationPanel.tsx'
 import { EventEditorModal } from '../components/events/EventEditorModal.tsx'
 import { PatientImportDialog } from '../components/patients/PatientImportDialog.tsx'
+import { useAlert } from '../../../../packages/ui-kit/src/components/alert-toast'
 import { createBlankDraft, DEFAULT_TIME_ZONE, KINDS } from '../lib/schedule-ui.ts'
 import type { CalendarTab, EventPlacement, View } from '../types/scheduler.ts'
 import '../App.css'
@@ -43,6 +44,7 @@ function LoadingScreen({ message }: { message: string }) {
 }
 
 function Home() {
+  const alert = useAlert()
   const navigate = useNavigate()
   const [user, setUser] = useState<User | null>(null)
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
@@ -65,14 +67,12 @@ function Home() {
   const [editingEvent, setEditingEvent] = useState<ScheduleEvent | null>(null)
   const [isCreating, setIsCreating] = useState(false)
   const [draft, setDraft] = useState<EventInput>(() => createBlankDraft(currentDateKey(DEFAULT_TIME_ZONE), DEFAULT_TIME_ZONE))
-  const [formError, setFormError] = useState('')
   const [templateNotice, setTemplateNotice] = useState('')
   const [showCategoryForm, setShowCategoryForm] = useState(false)
   const [newCategoryName, setNewCategoryName] = useState('')
   const [newCategoryColor, setNewCategoryColor] = useState('#4aa99b')
   const [showPatientForm, setShowPatientForm] = useState(false)
   const [newPatientName, setNewPatientName] = useState('')
-  const [patientError, setPatientError] = useState('')
   const [isPatientImportOpen, setIsPatientImportOpen] = useState(false)
   const [patientImportNotice, setPatientImportNotice] = useState('')
 
@@ -96,11 +96,15 @@ function Home() {
       .catch((error: unknown) => {
         if (!active) return
         if (error instanceof ApiError && error.status === 401) setUser(null)
-        else setSessionError(error instanceof Error ? error.message : 'Unable to connect to the scheduler.')
+        else {
+          const message = error instanceof Error ? error.message : 'Unable to connect to the scheduler.'
+          setSessionError(message)
+          if (message) alert.error(message)
+        }
       })
       .finally(() => { if (active) setSessionReady(true) })
     return () => { active = false }
-  }, [sessionAttempt])
+  }, [sessionAttempt, alert])
 
   useEffect(() => {
     if (!user) return
@@ -134,11 +138,13 @@ function Home() {
         setUser(null)
         return
       }
-      setDataError(error instanceof Error ? error.message : 'Unable to load the patient schedule.')
+      const message = error instanceof Error ? error.message : 'Unable to load the patient schedule.'
+      setDataError(message)
+      if (message) alert.error(message)
     })
 
     return () => { active = false }
-  }, [selectedDate, timeZone, todayKey, user, view, weekDays, monthDateKeys, isWeekViewVisible])
+  }, [selectedDate, timeZone, todayKey, user, view, weekDays, monthDateKeys, isWeekViewVisible, alert])
 
   const placements = useMemo<EventPlacement[]>(() => events.map((event) => {
     const display = eventTimeInZone(event, timeZone)
@@ -205,7 +211,7 @@ function Home() {
     setEditingEvent(null)
     const defaultCategory = categories.find((category) => category.name.toLocaleLowerCase() === 'visit') ?? categories[0]
     setDraft({ ...createBlankDraft(date, timeZone), categoryId: defaultCategory?.id ?? null })
-    setFormError('')
+    
     setTemplateNotice('')
     setShowCategoryForm(false)
     setIsCreating(true)
@@ -229,7 +235,7 @@ function Home() {
       durationMinutes: event.durationMinutes,
       patientIds: [...event.patientIds],
     })
-    setFormError('')
+    
     setTemplateNotice('')
     setShowCategoryForm(false)
   }
@@ -237,7 +243,7 @@ function Home() {
   function closeEditor() {
     setIsCreating(false)
     setEditingEvent(null)
-    setFormError('')
+    
   }
 
   function applyTemplate(templateId: string) {
@@ -250,17 +256,19 @@ function Home() {
       categoryId: template.categoryId,
       durationMinutes: template.durationMinutes,
     }))
-    setTemplateNotice('Template details added. Assign the patient and confirm the instructions.')
+    const message = 'Template details added. Assign the patient and confirm the instructions.'
+    setTemplateNotice(message)
+    alert.success(message)
   }
 
   async function saveAsTemplate() {
     const name = draft.title.trim()
     if (!name) {
-      setFormError('Add an event name before saving a template.')
+      alert.error('Add an event name before saving a template.')
       return
     }
     if (!draft.kind || !draft.categoryId) {
-      setFormError('Choose an event type and category before saving a template.')
+      alert.error('Choose an event type and category before saving a template.')
       return
     }
     try {
@@ -272,10 +280,12 @@ function Home() {
         durationMinutes: draft.durationMinutes,
       })
       setTemplates((current) => [...current, template])
-      setTemplateNotice('Template saved to your hospital schedule.')
-      setFormError('')
+      const message = 'Template saved to your hospital schedule.'
+      setTemplateNotice(message)
+      alert.success(message)
+      
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Template could not be saved.')
+      alert.error(error instanceof Error ? error.message : 'Template could not be saved.')
     }
   }
 
@@ -288,26 +298,26 @@ function Home() {
       setDraft((current) => ({ ...current, categoryId: category.id }))
       setNewCategoryName('')
       setShowCategoryForm(false)
-      setFormError('')
+      
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Category could not be saved.')
+      alert.error(error instanceof Error ? error.message : 'Category could not be saved.')
     }
   }
 
   async function saveEvent(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault()
-    setFormError('')
+    
     const title = draft.title.trim()
     if (!title) {
-      setFormError('Enter an event name.')
+      alert.error('Enter an event name.')
       return
     }
     if (!draft.patientIds.length) {
-      setFormError('Assign at least one patient to this event.')
+      alert.error('Assign at least one patient to this event.')
       return
     }
     if (isCreating && draft.localDate < todayKey) {
-      setFormError('Past dates are read-only. Choose today or a future date.')
+      alert.error('Past dates are read-only. Choose today or a future date.')
       return
     }
     try {
@@ -323,7 +333,7 @@ function Home() {
       setSelectedDate(`${displayed.year}-${String(displayed.month).padStart(2, '0')}-${String(displayed.day).padStart(2, '0')}`)
       closeEditor()
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Event could not be saved.')
+      alert.error(error instanceof Error ? error.message : 'Event could not be saved.')
     }
   }
 
@@ -334,13 +344,13 @@ function Home() {
       setEvents((current) => current.filter((event) => event.id !== editingEvent.id))
       closeEditor()
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Event could not be deleted.')
+      alert.error(error instanceof Error ? error.message : 'Event could not be deleted.')
     }
   }
 
   async function addPatient(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault()
-    setPatientError('')
+    
     try {
       const patient = await api.createPatient(newPatientName)
       setPatients((current) => [...current, patient].sort((first, second) => first.displayName.localeCompare(second.displayName)))
@@ -348,7 +358,7 @@ function Home() {
       setNewPatientName('')
       setShowPatientForm(false)
     } catch (error) {
-      setPatientError(error instanceof Error ? error.message : 'Patient could not be added.')
+      alert.error(error instanceof Error ? error.message : 'Patient could not be added.')
     }
   }
 
@@ -361,7 +371,9 @@ function Home() {
     setActivePatientIds((current) => current === null
       ? null
       : new Set([...current, ...summary.patients.map((patient) => patient.id)]))
-    setPatientImportNotice(`${summary.created} created · ${summary.updated} updated · ${summary.unchanged} unchanged`)
+    const message = `${summary.created} created · ${summary.updated} updated · ${summary.unchanged} unchanged`
+    setPatientImportNotice(message)
+    alert.info(message)
     setIsPatientImportOpen(false)
   }
 
@@ -458,7 +470,6 @@ function Home() {
         visiblePatientIds={visiblePatientIds}
         showPatientForm={showPatientForm}
         newPatientName={newPatientName}
-        patientError={patientError}
         onViewChange={goToView}
         onToggleSidebar={() => setIsSidebarCollapsed((current) => !current)}
         onOpenToday={openToday}
@@ -466,8 +477,8 @@ function Home() {
         onTogglePatient={togglePatient}
         onPatientSubmit={addPatient}
         onPatientNameChange={setNewPatientName}
-        onBeginPatient={() => { setPatientError(''); setShowPatientForm(true) }}
-        onCancelPatient={() => { setShowPatientForm(false); setPatientError('') }}
+        onBeginPatient={() => { ; setShowPatientForm(true) }}
+        onCancelPatient={() => { setShowPatientForm(false);  }}
         onImportPatients={() => { setShowPatientForm(false); setIsPatientImportOpen(true) }}
         onSignOut={signOut}
       />
@@ -572,7 +583,11 @@ function Home() {
           </section>
         )}
 
-        <footer className="page-footer"><span>Coordinated care, thoughtfully planned.</span><span>Each event retains its IANA time zone</span></footer>
+        <footer className="page-footer">
+          <span>Coordinated care, thoughtfully planned.</span>
+          <span>Each event retains its IANA time zone</span>
+          <span>Powered by Remedage</span>
+        </footer>
       </main>
 
       {calendarPopup === 'day' && (
@@ -604,7 +619,6 @@ function Home() {
           patients={patients}
           categories={categories}
           templates={templates}
-          formError={formError}
           templateNotice={templateNotice}
           showCategoryForm={showCategoryForm}
           minimumDate={isCreating ? todayKey : undefined}

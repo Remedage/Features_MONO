@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react"
 
-export type FeatureServiceCode = "meddocs" | "ptmanage" | "scheduler"
+export type FeatureServiceCode = "meddocs" | "ptmanage" | "scheduler" | "stock"
 
 const SERVICE_LABELS: Record<FeatureServiceCode, string> = {
   meddocs: "MedDocs",
   ptmanage: "PtManage",
   scheduler: "Scheduler",
+  stock: "StockManager",
 }
 
 type SessionNav = {
@@ -64,9 +65,6 @@ export function FeatureNav({
       aria-label="Feature navigation"
       className="flex flex-wrap items-center gap-5 border-b border-border bg-card px-4 py-2 text-sm sm:px-6"
     >
-      <a href={nav.portal} className="font-bold tracking-tight text-primary">
-        Remedage
-      </a>
       <a
         href={nav.portal}
         className="font-medium text-muted-foreground transition-colors hover:text-foreground"

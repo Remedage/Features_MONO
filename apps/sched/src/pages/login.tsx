@@ -16,7 +16,7 @@ function Login() {
     <main className="auth-state">
       <span className="brand-mark" aria-hidden="true"><span /></span>
       <h1>Opening the project portal</h1>
-      <p>Use your Remedage account to access Scheduler.</p>
+      <p>Use your staff account to access Scheduler.</p>
       <a className="primary-button" href={loginUrl}>Continue to sign in</a>
     </main>
   )

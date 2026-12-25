@@ -5,7 +5,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const projects = ["platform_api", "MedDocs_api", "PtManage_api", "sched_api"];
+const projects = ["platform_api", "MedDocs_api", "PtManage_api", "sched_api", "stock_api"];
 
 for (const project of projects) {
   const projectDirectory = path.join(repositoryRoot, "apps", project);
