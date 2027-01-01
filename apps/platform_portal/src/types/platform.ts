@@ -1,4 +1,4 @@
-export type ServiceCode = "meddocs" | "ptmanage" | "scheduler" | "stock"
+export type ServiceCode = "meddocs" | "ptmanage" | "scheduler" | "stock" | "lab_report"
 export type RoleCode = "doctor_nurse" | "admin"
 
 export interface HospitalService {

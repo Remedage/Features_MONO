@@ -5,6 +5,7 @@ const serviceNames: Record<ServiceCode, string> = {
   ptmanage: "PtManage",
   scheduler: "Scheduler",
   stock: "StockManager",
+  lab_report: "LabReport",
 }
 
 const serviceDescriptions: Record<ServiceCode, string> = {
@@ -12,6 +13,7 @@ const serviceDescriptions: Record<ServiceCode, string> = {
   ptmanage: "Manage patient records and patient-specific documentation.",
   scheduler: "Manage appointments and workspace schedules.",
   stock: "Track products, drugs, and equipment stock levels and movements.",
+  lab_report: "Manage the lab test catalog, orders, and results for your hospital.",
 }
 
 interface ServiceCardsProps {

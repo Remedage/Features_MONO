@@ -29,7 +29,10 @@ class PlatformIdentity:
 
 def _introspect(raw_session: str, service_code: str, action: str, csrf_token: str | None) -> dict:
     platform_url = os.getenv("PLATFORM_API_URL", "").strip().rstrip("/")
-    service_key_name = "SCHEDULER_SERVICE_KEY" if service_code == "scheduler" else "PLATFORM_SERVICE_KEY"
+    service_key_name = {
+        "scheduler": "SCHEDULER_SERVICE_KEY",
+        "lab_report": "LAB_REPORT_SERVICE_KEY",
+    }.get(service_code, "PLATFORM_SERVICE_KEY")
     service_key = os.getenv(service_key_name, "").strip()
     if not platform_url or not service_key:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Platform authentication is not configured for PtManage.")

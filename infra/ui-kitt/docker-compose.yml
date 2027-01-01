@@ -85,9 +85,27 @@ services:
       timeout: 5s
       retries: 12
 
+  lab-report-db:
+    image: postgres:19-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: lab_report
+      POSTGRES_USER: lab_report_app
+      POSTGRES_PASSWORD: ${LAB_REPORT_DB_PASSWORD:?Set LAB_REPORT_DB_PASSWORD in infra/ui-kitt/.env}
+    ports:
+      - "127.0.0.1:${LAB_REPORT_DB_PORT:-5436}:5432"
+    volumes:
+      - lab-report-db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lab_report_app -d lab_report"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
 volumes:
   meddocs-db-data:
   ptmanage-db-data:
   scheduler-db-data:
   stock-db-data:
   platform-db-data:
+  lab-report-db-data:

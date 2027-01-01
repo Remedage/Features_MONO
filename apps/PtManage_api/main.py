@@ -120,7 +120,10 @@ async def require_platform_access(request: Request, call_next):
     path = request.url.path
     if request.method == "OPTIONS" or path in {"/", "/api/health"} or not path.startswith("/api/"):
         return await call_next(request)
-    if path == "/internal/integrations/scheduler/patients":
+    if path in {
+        "/internal/integrations/scheduler/patients",
+        "/internal/integrations/lab-report/patients",
+    }:
         return await call_next(request)
     identity = await introspect_request(request)
     request.state.platform_identity = identity
@@ -169,6 +172,36 @@ async def scheduler_patient_references(
     ptmanage_access = await introspect_request(request, service_code="ptmanage", action="read")
     if ptmanage_access.hospital_id != identity.hospital_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Scheduler and PtManage must be assigned to the same active hospital.")
+    context_token = set_request_hospital(identity.hospital_id)
+    try:
+        return await asyncio.to_thread(list_patient_references, limit, offset)
+    finally:
+        reset_request_hospital(context_token)
+
+
+@app.get(
+    "/internal/integrations/lab-report/patients",
+    response_model=list[PatientReferenceRead],
+    tags=["service integration"],
+)
+async def lab_report_patient_references(
+    request: Request,
+    limit: int = Query(default=500, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> list[dict]:
+    """Expose minimal PtManage patient references to an authenticated LabReport session."""
+    expected_key = os.getenv("LAB_REPORT_SERVICE_KEY", "").strip()
+    supplied_authorization = request.headers.get("Authorization", "")
+    supplied_key = supplied_authorization.removeprefix("Bearer ").strip()
+    if not expected_key:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="LabReport integration is not configured.")
+    if not supplied_authorization.startswith("Bearer ") or not hmac.compare_digest(supplied_key, expected_key):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="LabReport service authentication failed.")
+
+    identity = await introspect_request(request, service_code="lab_report", action="read")
+    ptmanage_access = await introspect_request(request, service_code="ptmanage", action="read")
+    if ptmanage_access.hospital_id != identity.hospital_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="LabReport and PtManage must be assigned to the same active hospital.")
     context_token = set_request_hospital(identity.hospital_id)
     try:
         return await asyncio.to_thread(list_patient_references, limit, offset)

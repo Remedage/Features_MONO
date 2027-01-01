@@ -80,6 +80,7 @@ async function main() {
     { key: "ptManageApi", label: "PtManage API", project: "PtManage_api" },
     { key: "schedulerApi", label: "Scheduler API", project: "sched_api" },
     { key: "stockApi", label: "Stock API", project: "stock_api" },
+    { key: "labReportApi", label: "Lab Report API", project: "lab_report_api" },
     { key: "platformWeb", label: "Project portal", project: "platform_portal" },
     { key: "creatorConsole", label: "Creator console", project: "creator_console" },
     { key: "hospitalConsole", label: "Hospital console", project: "hospital_console" },
@@ -87,6 +88,7 @@ async function main() {
     { key: "ptManageWeb", label: "PtManage", project: "PtManage" },
     { key: "schedulerWeb", label: "Scheduler", project: "sched" },
     { key: "stockWeb", label: "StockManager", project: "stock" },
+    { key: "labReportWeb", label: "LabReport", project: "lab_report" },
   ];
 
   for (const service of services) {
@@ -110,6 +112,7 @@ async function main() {
     { key: "ptManageApi", corsKey: "PATIENT_CORS_ORIGINS", webKey: "ptManageWeb" },
     { key: "schedulerApi", corsKey: "FRONTEND_ORIGINS", webKey: "schedulerWeb" },
     { key: "stockApi", corsKey: "STOCK_CORS_ORIGINS", webKey: "stockWeb" },
+    { key: "labReportApi", corsKey: "LAB_REPORT_CORS_ORIGINS", webKey: "labReportWeb" },
   ];
 
   const webOrigins = [
@@ -120,6 +123,7 @@ async function main() {
     byKey.ptManageWeb.url,
     byKey.schedulerWeb.url,
     byKey.stockWeb.url,
+    byKey.labReportWeb.url,
   ].join(",");
   const platformApi = byKey.platformApi;
   const platformDirectory = path.join(repositoryRoot, "apps", platformApi.project);
@@ -144,6 +148,7 @@ async function main() {
         PLATFORM_PTMANAGE_URL: byKey.ptManageWeb.url,
         PLATFORM_SCHEDULER_URL: byKey.schedulerWeb.url,
         PLATFORM_STOCK_URL: byKey.stockWeb.url,
+        PLATFORM_LAB_REPORT_URL: byKey.labReportWeb.url,
         PLATFORM_PORTAL_URL: byKey.platformWeb.url,
         PLATFORM_HOSPITAL_CONSOLE_URL: byKey.hospitalConsole.url,
       },
@@ -174,6 +179,7 @@ async function main() {
       apiEnvironment.MEDDOCS_API_URL = byKey.medDocsApi.url;
     }
     if (definition.key === "schedulerApi") apiEnvironment.PTMANAGE_API_URL = byKey.ptManageApi.url;
+    if (definition.key === "labReportApi") apiEnvironment.PTMANAGE_API_URL = byKey.ptManageApi.url;
 
     startProcess(
       api.label,
@@ -192,6 +198,7 @@ async function main() {
     ["ptManageApi", "ptManageWeb"],
     ["schedulerApi", "schedulerWeb"],
     ["stockApi", "stockWeb"],
+    ["labReportApi", "labReportWeb"],
   ]) {
     const api = byKey[apiKey];
     const web = byKey[webKey];

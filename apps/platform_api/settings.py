@@ -37,6 +37,7 @@ SERVICE_URLS = {
     "ptmanage": os.getenv("PLATFORM_PTMANAGE_URL", "").strip(),
     "scheduler": os.getenv("PLATFORM_SCHEDULER_URL", "").strip(),
     "stock": os.getenv("PLATFORM_STOCK_URL", "").strip(),
+    "lab_report": os.getenv("PLATFORM_LAB_REPORT_URL", "").strip(),
 }
 PORTAL_URL = os.getenv("PLATFORM_PORTAL_URL", "").strip().rstrip("/")
 HOSPITAL_CONSOLE_URL = os.getenv("PLATFORM_HOSPITAL_CONSOLE_URL", "").strip().rstrip("/")
