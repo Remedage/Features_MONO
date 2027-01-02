@@ -179,7 +179,10 @@ async function main() {
       apiEnvironment.MEDDOCS_API_URL = byKey.medDocsApi.url;
     }
     if (definition.key === "schedulerApi") apiEnvironment.PTMANAGE_API_URL = byKey.ptManageApi.url;
-    if (definition.key === "labReportApi") apiEnvironment.PTMANAGE_API_URL = byKey.ptManageApi.url;
+    if (definition.key === "labReportApi") {
+      apiEnvironment.PTMANAGE_API_URL = byKey.ptManageApi.url;
+      apiEnvironment.MEDDOCS_API_URL = byKey.medDocsApi.url;
+    }
 
     startProcess(
       api.label,

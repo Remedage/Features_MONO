@@ -7,6 +7,7 @@ interface OrdersProps {
   canWrite: boolean
   refreshKey: number
   runAction: (action: () => Promise<unknown>, successMessage: string) => Promise<boolean>
+  onCreateReport?: (orderId: string) => void
 }
 
 const statusLabels: Record<OrderStatus, string> = {
@@ -34,7 +35,7 @@ function priorityBadge(priority: OrderPriority) {
   return <span className={`badge ${priority === "stat" ? "badge-danger" : "badge-warn"}`}>{priorityLabels[priority]}</span>
 }
 
-export function Orders({ canWrite, refreshKey, runAction }: OrdersProps) {
+export function Orders({ canWrite, refreshKey, runAction, onCreateReport }: OrdersProps) {
   const [summary, setSummary] = useState<LabSummary | null>(null)
   const [orders, setOrders] = useState<LabOrder[] | null>(null)
   const [statusFilter, setStatusFilter] = useState<OrderStatus | "all">("all")
@@ -182,6 +183,7 @@ export function Orders({ canWrite, refreshKey, runAction }: OrdersProps) {
           detail={selected}
           canWrite={canWrite}
           runAction={runAction}
+          onCreateReport={onCreateReport}
           onChanged={async () => { await refreshDetail(); await load() }}
           onClose={() => setSelected(null)}
         />
@@ -318,10 +320,11 @@ function OrderForm({ onDone, runAction }: {
   )
 }
 
-function OrderDetailPanel({ detail, canWrite, runAction, onChanged, onClose }: {
+function OrderDetailPanel({ detail, canWrite, runAction, onCreateReport, onChanged, onClose }: {
   detail: LabOrderDetail
   canWrite: boolean
   runAction: OrdersProps["runAction"]
+  onCreateReport?: (orderId: string) => void
   onChanged: () => Promise<void>
   onClose: () => void
 }) {
@@ -377,7 +380,14 @@ function OrderDetailPanel({ detail, canWrite, runAction, onChanged, onClose }: {
             {order.ordered_by_name ? ` by ${order.ordered_by_name}` : ""}
           </p>
         </div>
-        <button className="button secondary" type="button" onClick={onClose}>Close</button>
+        <div className="cell-actions">
+          {order.status === "resulted" && onCreateReport && (
+            <button className="button" type="button" onClick={() => onCreateReport(order.id)}>
+              Create report
+            </button>
+          )}
+          <button className="button secondary" type="button" onClick={onClose}>Close</button>
+        </div>
       </div>
 
       {canWrite && order.status !== "resulted" && order.status !== "cancelled" && (

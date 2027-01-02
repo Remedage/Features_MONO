@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 
 from db import DATABASE_URL_ENV, close_postgres_connection, connect_to_postgres
 from routes.auth import router as auth_router
+from routes.lab_templates import router as lab_templates_router
 from routes.my_templates import router as my_templates_router
 from routes.my_workflows import router as my_workflows_router
 from routes.templates import router as templates_router
@@ -106,6 +107,7 @@ async def handle_database_connection_failure(_: Request, exc: asyncpg.PostgresEr
 app.include_router(templates_router)
 app.include_router(auth_router)
 app.include_router(my_templates_router)
+app.include_router(lab_templates_router)
 app.include_router(my_workflows_router)
 
 

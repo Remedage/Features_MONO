@@ -3,15 +3,17 @@ import { useAlert } from "../../../packages/ui-kit/src/components/alert-toast"
 import { labApi, LabApiError } from "./api/lab"
 import { Shell } from "./components/Shell"
 import { Orders } from "./features/Orders"
+import { Reports } from "./features/Reports"
 import { Tests } from "./features/Tests"
 import { Patients } from "./features/Patients"
 import { LoginPage } from "./features/LoginPage"
 import type { PlatformSession } from "./types"
 
-type Tab = "orders" | "tests" | "patients"
+type Tab = "orders" | "reports" | "tests" | "patients"
 
 const tabs: { id: Tab; label: string }[] = [
   { id: "orders", label: "Orders" },
+  { id: "reports", label: "Reports" },
   { id: "tests", label: "Test catalog" },
   { id: "patients", label: "Patients" },
 ]
@@ -27,6 +29,14 @@ export function App() {
   const [unavailable, setUnavailable] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>("orders")
   const [refreshKey, setRefreshKey] = useState(0)
+  const [reportOrderId, setReportOrderId] = useState<string | null>(null)
+
+  const openReportsForOrder = useCallback((orderId: string) => {
+    setReportOrderId(orderId)
+    setTab("reports")
+  }, [])
+
+  const clearReportOrder = useCallback(() => setReportOrderId(null), [])
 
   useEffect(() => {
     let active = true
@@ -103,7 +113,8 @@ export function App() {
             </button>
           ))}
         </nav>
-        {tab === "orders" && <Orders canWrite={canWrite} refreshKey={refreshKey} runAction={runAction} />}
+        {tab === "orders" && <Orders canWrite={canWrite} refreshKey={refreshKey} runAction={runAction} onCreateReport={openReportsForOrder} />}
+        {tab === "reports" && <Reports canWrite={canWrite} refreshKey={refreshKey} runAction={runAction} initialOrderId={reportOrderId} onInitialOrderHandled={clearReportOrder} />}
         {tab === "tests" && <Tests canWrite={canWrite} refreshKey={refreshKey} runAction={runAction} />}
         {tab === "patients" && <Patients canWrite={canWrite} refreshKey={refreshKey} />}
       </>

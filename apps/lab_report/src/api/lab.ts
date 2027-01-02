@@ -1,4 +1,5 @@
 import type {
+  LabDocument,
   LabOrder,
   LabOrderDetail,
   LabPatient,
@@ -7,6 +8,8 @@ import type {
   OrderPriority,
   OrderStatus,
   PlatformSession,
+  ReportContent,
+  ReportTemplatesResponse,
 } from "../types"
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "")
@@ -115,4 +118,21 @@ export const labApi = {
     is_abnormal?: boolean
     note?: string
   }) => request<LabOrderDetail>(`/api/lab/orders/${orderId}/items/${itemId}/result`, { method: "POST", body: json(input) }),
+
+  reportTemplates: () => request<ReportTemplatesResponse>("/api/lab/report-templates"),
+  documents: (orderId?: string) =>
+    request<LabDocument[]>(`/api/lab/documents${orderId ? `?order_id=${encodeURIComponent(orderId)}` : ""}`),
+  createDocument: (orderId: string, input: {
+    template_source: "system" | "custom"
+    template_id: string
+    template_slug?: string | null
+    template_title: string
+    template_version?: number | null
+    title: string
+    content: ReportContent
+  }) => request<LabDocument>(`/api/lab/orders/${orderId}/documents`, { method: "POST", body: json(input) }),
+  updateDocument: (id: string, input: { title?: string; content?: ReportContent }) =>
+    request<LabDocument>(`/api/lab/documents/${id}`, { method: "PATCH", body: json(input) }),
+  finalizeDocument: (id: string) =>
+    request<LabDocument>(`/api/lab/documents/${id}/finalize`, { method: "POST" }),
 }

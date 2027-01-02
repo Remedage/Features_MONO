@@ -173,6 +173,13 @@ class TemplatePublic(MedDocsModel):
     version: int = Field(ge=1)
 
 
+class TemplateKind(StrEnum):
+    """Purpose of a private template; lab-test drafts are exposed to LabReport."""
+
+    GENERAL = "general"
+    LAB_TEST = "lab_test"
+
+
 class CustomizedTemplateCreate(MedDocsModel):
     """A client-supplied template definition; owner identity is server-derived."""
 
@@ -182,6 +189,7 @@ class CustomizedTemplateCreate(MedDocsModel):
     sections: list[TemplateSection] = Field(min_length=1, max_length=100)
     tags: list[ShortText] = Field(default_factory=list, max_length=30)
     based_on_template_id: DatabaseId
+    kind: TemplateKind = TemplateKind.GENERAL
 
     @field_validator("sections")
     @classmethod

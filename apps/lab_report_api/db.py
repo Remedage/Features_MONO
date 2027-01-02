@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from contextvars import ContextVar
 from datetime import datetime, timezone
@@ -14,6 +15,7 @@ import psycopg
 from dotenv import load_dotenv
 from psycopg import sql
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 
 load_dotenv(Path(__file__).with_name(".env"), override=False)
@@ -443,6 +445,146 @@ def record_result(
                     (order_id, order_id),
                 )
     return get_order(order_id)
+
+
+# --- Lab report documents (content snapshots composed from MedDocs templates) ---
+
+
+def _document_json(row: dict[str, Any]) -> dict[str, Any]:
+    record = _row_json(row)
+    if isinstance(record.get("content"), str):
+        record["content"] = json.loads(record["content"])
+    return record
+
+
+def list_documents(order_id: str | None) -> list[dict[str, Any]]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    if order_id:
+        clauses.append("d.order_id = %s")
+        params.append(order_id)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                SELECT d.*, o.patient_id AS order_patient_id,
+                       p.display_name AS patient_display_name
+                FROM lab_documents d
+                JOIN lab_orders o ON o.id = d.order_id
+                JOIN lab_patients p ON p.id = o.patient_id
+                {where}
+                ORDER BY d.created_at DESC
+                LIMIT 300
+                """,
+                tuple(params),
+            )
+            return [_document_json(row) for row in cursor.fetchall()]
+
+
+def get_document(document_id: str) -> dict[str, Any] | None:
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT d.*, p.display_name AS patient_display_name
+                FROM lab_documents d
+                JOIN lab_patients p ON p.id = d.patient_id
+                WHERE d.id = %s
+                """,
+                (document_id,),
+            )
+            row = cursor.fetchone()
+            return _document_json(row) if row else None
+
+
+def create_document(values: dict[str, Any], actor_id: UUID, actor_name: str | None) -> dict[str, Any]:
+    hospital_id = _require_hospital_context()
+    with _connect() as connection:
+        with connection.transaction():
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT id, patient_id FROM lab_orders WHERE id = %s", (values["order_id"],))
+                order = cursor.fetchone()
+                if order is None:
+                    raise ValueError("Lab order not found for this hospital.")
+                record = {
+                    "id": str(uuid4()),
+                    "hospital_id": hospital_id,
+                    "order_id": str(order["id"]),
+                    "patient_id": str(order["patient_id"]),
+                    "template_source": values["template_source"],
+                    "template_id": values["template_id"],
+                    "template_slug": values.get("template_slug") or None,
+                    "template_title": values["template_title"],
+                    "template_version": values.get("template_version"),
+                    "title": values["title"],
+                    "status": "draft",
+                    "content": Jsonb(values["content"]),
+                    "created_by_user_id": actor_id,
+                    "created_by_name": actor_name,
+                    "created_at": _now(),
+                    "updated_at": _now(),
+                }
+                columns = list(record)
+                statement = sql.SQL("INSERT INTO lab_documents ({}) VALUES ({}) RETURNING id").format(
+                    sql.SQL(", ").join(sql.Identifier(column) for column in columns),
+                    sql.SQL(", ").join(sql.Placeholder() for _ in columns),
+                )
+                cursor.execute(statement, tuple(record.values()))
+                row_id = cursor.fetchone()["id"]
+    document = get_document(str(row_id))
+    if document is None:
+        raise RuntimeError("Created lab document could not be loaded")
+    return document
+
+
+def update_document(document_id: str, values: dict[str, Any]) -> dict[str, Any] | None:
+    """Update a draft document; returns None when missing, the document when unchanged, or raises on final."""
+    allowed = {"title", "content"}
+    updates = {key: value for key, value in values.items() if key in allowed and value is not None}
+    if "content" in updates:
+        updates["content"] = Jsonb(updates["content"])
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT status FROM lab_documents WHERE id = %s", (document_id,))
+            row = cursor.fetchone()
+            if row is None:
+                return None
+            if row["status"] != "draft":
+                raise ValueError("Only a draft lab document can be edited.")
+    if not updates:
+        return get_document(document_id)
+    updates["updated_at"] = _now()
+    assignments = sql.SQL(", ").join(
+        sql.SQL("{} = {}").format(sql.Identifier(key), sql.Placeholder()) for key in updates
+    )
+    statement = sql.SQL("UPDATE lab_documents SET {} WHERE id = {}").format(
+        assignments, sql.Placeholder()
+    )
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(statement, (*updates.values(), document_id))
+    return get_document(document_id)
+
+
+def finalize_document(document_id: str, actor_id: UUID) -> dict[str, Any] | None:
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE lab_documents
+                SET status = 'final', finalized_at = now(), finalized_by_user_id = %s, updated_at = now()
+                WHERE id = %s AND status = 'draft'
+                RETURNING id
+                """,
+                (actor_id, document_id),
+            )
+            if cursor.fetchone() is None:
+                existing = cursor.execute("SELECT status FROM lab_documents WHERE id = %s", (document_id,)).fetchone()
+                if existing is None:
+                    return None
+                raise ValueError("Only a draft lab document can be finalized.")
+    return get_document(document_id)
 
 
 def orders_summary() -> dict[str, Any]:

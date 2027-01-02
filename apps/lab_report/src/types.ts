@@ -76,6 +76,92 @@ export interface LabSummary {
   patients: number
 }
 
+export type ReportFieldType = "notes" | "text" | "number" | "date" | "time" | "table" | "image"
+
+export interface ReportTemplateField {
+  key: string
+  title: string
+  type: ReportFieldType
+  position: number
+  columns: string[]
+  row_labels: string[]
+}
+
+export interface ReportTemplateSection {
+  key: string
+  title: string
+  description: string
+  required: boolean
+  position: number
+  fields: ReportTemplateField[]
+}
+
+export interface ReportTemplate {
+  source: "system" | "custom"
+  id: string
+  slug: string | null
+  title: string
+  category: string
+  description: string
+  version: number
+  sections: ReportTemplateSection[]
+}
+
+export interface ReportTemplatesResponse {
+  system: ReportTemplate[]
+  custom: ReportTemplate[]
+  custom_available: boolean
+}
+
+export interface ReportTableContent {
+  columns: string[]
+  row_labels: string[]
+  cells: string[][]
+}
+
+export interface ReportEntry {
+  key: string
+  title: string
+  type: ReportFieldType
+  position: number
+  value?: string
+  table?: ReportTableContent
+}
+
+export interface ReportContentSection {
+  key: string
+  title: string
+  position: number
+  entries: ReportEntry[]
+}
+
+export interface ReportContent {
+  sections: ReportContentSection[]
+}
+
+export type DocumentStatus = "draft" | "final"
+
+export interface LabDocument {
+  id: string
+  hospital_id: string
+  order_id: string
+  patient_id: string
+  patient_display_name?: string
+  template_source: "system" | "custom"
+  template_id: string
+  template_slug: string | null
+  template_title: string
+  template_version: number | null
+  title: string
+  status: DocumentStatus
+  content: ReportContent
+  created_by_user_id: string
+  created_by_name: string | null
+  finalized_at: string | null
+  created_at: string
+  updated_at: string
+}
+
 export interface PlatformSession {
   user: {
     id: string

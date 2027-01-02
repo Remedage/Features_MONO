@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -53,3 +53,24 @@ class ResultRequest(BaseModel):
     result_value: str = Field(min_length=1, max_length=500)
     is_abnormal: bool | None = None
     note: str | None = Field(default=None, max_length=2000)
+
+
+ReportTemplateSource = Literal["system", "custom"]
+DocumentStatus = Literal["draft", "final"]
+
+
+class LabDocumentCreate(BaseModel):
+    """A lab report document composed from a MedDocs template for one order."""
+
+    template_source: ReportTemplateSource
+    template_id: str = Field(min_length=1, max_length=100)
+    template_slug: str | None = Field(default=None, max_length=100)
+    template_title: str = Field(min_length=1, max_length=160)
+    template_version: int | None = Field(default=None, ge=1)
+    title: str = Field(min_length=1, max_length=160)
+    content: dict[str, Any]
+
+
+class LabDocumentUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    content: dict[str, Any] | None = None

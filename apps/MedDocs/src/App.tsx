@@ -4,6 +4,8 @@ import { PLATFORM_API_URL, portalLoginUrl } from "./api-base"
 import { FeatureNav } from "../../../packages/ui-kit/src/components/feature-nav.tsx"
 import { AuthProvider, useAuth } from "./components/auth-context"
 import { DocumentEntry } from "./components/DocTemplates/DocumentEntry"
+import { LabTemplates } from "./components/DocTemplates/LabTemplates"
+import { LabTemplateBuilder } from "./components/DocTemplates/LabTemplateBuilder"
 import { TEMPMARK } from "./components/DocTemplates/TempMark"
 import { MyTemplates } from "./components/DocTemplates/MyTemplates"
 import { MyWorkflows } from "./components/DocTemplates/MyWorkflows"
@@ -49,6 +51,7 @@ function AppRoutes() {
           <Link className="text-sm font-medium text-slate-600 hover:text-teal-800" to="/market">Template library</Link>
           <Link className="text-sm font-medium text-slate-600 hover:text-teal-800" to="/my-templates">My templates</Link>
           <Link className="text-sm font-medium text-slate-600 hover:text-teal-800" to="/my-workflows">My workflows</Link>
+          <Link className="text-sm font-medium text-slate-600 hover:text-teal-800" to="/lab-tests">Lab tests</Link>
           <NavigationAuthControl />
         </nav>
       </header>
@@ -58,6 +61,8 @@ function AppRoutes() {
           <Route path="/market" element={<TEMPMARK />} />
           <Route path="/my-templates" element={<MyTemplates />} />
           <Route path="/my-workflows" element={<MyWorkflows />} />
+          <Route path="/lab-tests" element={<LabTemplates />} />
+          <Route path="/lab-tests/new" element={<LabTemplateBuilder />} />
           <Route path="/documents/new/:templateId" element={<DocumentEntry />} />
           <Route path="/workflows" element={<WorkflowBuilder />} />
           <Route path="/workflows/:workflowId/use" element={<WorkflowEntry />} />

@@ -8,7 +8,15 @@ from uuid import uuid4
 import asyncpg
 
 from db import TEMPLATES_TABLE
-from schema import TemplateCreate, TemplateSection, TemplateStatus, TemplateVisibility, utc_now
+from schema import (
+    TemplateCreate,
+    TemplateFieldDefinition,
+    TemplateFieldType,
+    TemplateSection,
+    TemplateStatus,
+    TemplateVisibility,
+    utc_now,
+)
 
 
 def _section_key(title: str) -> str:
@@ -81,6 +89,70 @@ SYSTEM_TEMPLATES: tuple[TemplateCreate, ...] = (
         description="Record a concise update on a patient's condition, care, and follow-up.",
         sections=_sections("Date and time", "Subjective", "Objective", "Assessment", "Plan"),
         tags=["progress", "clinical", "follow-up"],
+        visibility=TemplateVisibility.SYSTEM,
+        status=TemplateStatus.PUBLISHED,
+    ),
+    TemplateCreate(
+        slug="laboratory-report",
+        title="Laboratory report",
+        category="Laboratory",
+        description="Record a laboratory test order and its results for a patient.",
+        sections=[
+            TemplateSection(
+                key="patient-details",
+                title="Patient details",
+                position=0,
+                fields=[
+                    TemplateFieldDefinition(key="patient-name", title="Patient name", type=TemplateFieldType.TEXT, position=0),
+                    TemplateFieldDefinition(key="patient-reference", title="Patient reference / ID", type=TemplateFieldType.TEXT, position=1),
+                    TemplateFieldDefinition(key="request-date", title="Request date", type=TemplateFieldType.DATE, position=2),
+                ],
+            ),
+            TemplateSection(
+                key="test-request",
+                title="Test request",
+                position=1,
+                fields=[
+                    TemplateFieldDefinition(key="order-priority", title="Priority", type=TemplateFieldType.TEXT, position=0),
+                    TemplateFieldDefinition(key="requesting-clinician", title="Requesting clinician", type=TemplateFieldType.TEXT, position=1),
+                    TemplateFieldDefinition(key="clinical-notes", title="Clinical notes", type=TemplateFieldType.NOTES, position=2),
+                ],
+            ),
+            TemplateSection(
+                key="results",
+                title="Results",
+                position=2,
+                fields=[
+                    TemplateFieldDefinition(
+                        key="test-results",
+                        title="Test results",
+                        type=TemplateFieldType.TABLE,
+                        position=0,
+                        columns=["Test", "Result", "Unit", "Reference range", "Flag"],
+                        row_labels=["", "", ""],
+                    ),
+                ],
+            ),
+            TemplateSection(
+                key="interpretation",
+                title="Interpretation",
+                position=3,
+                fields=[
+                    TemplateFieldDefinition(key="pathologist-comments", title="Pathologist comments", type=TemplateFieldType.NOTES, position=0),
+                ],
+            ),
+            TemplateSection(
+                key="authorization",
+                title="Authorization",
+                position=4,
+                fields=[
+                    TemplateFieldDefinition(key="reported-by", title="Reported by", type=TemplateFieldType.TEXT, position=0),
+                    TemplateFieldDefinition(key="report-date", title="Report date", type=TemplateFieldType.DATE, position=1),
+                    TemplateFieldDefinition(key="signature", title="Signature", type=TemplateFieldType.TEXT, position=2),
+                ],
+            ),
+        ],
+        tags=["laboratory", "lab", "results", "report"],
         visibility=TemplateVisibility.SYSTEM,
         status=TemplateStatus.PUBLISHED,
     ),

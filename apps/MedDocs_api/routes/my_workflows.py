@@ -111,7 +111,7 @@ async def get_expanded_workflow(
                 template_id = None
             template = None if template_id is None else await database.fetchrow(
                 f"""
-                SELECT id, slug, title, category, description, sections, tags, version,
+                SELECT id, slug, title, category, description, sections, tags, kind, version,
                        based_on_template_id, based_on_version, created_at, updated_at
                 FROM {CUSTOMIZED_TEMPLATES_TABLE}
                 WHERE id = $1 AND hospital_id = $2 AND visibility = $3

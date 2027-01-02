@@ -4,9 +4,9 @@ import { API_BASE_URL, platformFetch } from "../../api-base"
 import { useAuth } from "../auth-context"
 import { templates } from "./TempMark"
 
-type DraftFieldType = "notes" | "text" | "number" | "date" | "time" | "table" | "image"
+export type DraftFieldType = "notes" | "text" | "number" | "date" | "time" | "table" | "image"
 
-type SavedTemplateField = {
+export type SavedTemplateField = {
   key: string
   title: string
   type: DraftFieldType
@@ -15,7 +15,7 @@ type SavedTemplateField = {
   row_labels: string[]
 }
 
-type SavedTemplateSection = {
+export type SavedTemplateSection = {
   key: string
   title: string
   description: string
@@ -24,7 +24,7 @@ type SavedTemplateSection = {
   fields: SavedTemplateField[]
 }
 
-type SavedTemplate = {
+export type SavedTemplate = {
   id: string
   slug: string
   title: string
@@ -36,7 +36,7 @@ type SavedTemplate = {
   created_at: string
 }
 
-type DraftField = {
+export type DraftField = {
   id: string
   name: string
   type: DraftFieldType
@@ -47,14 +47,14 @@ type DraftField = {
   imageError?: string
 }
 
-type DraftSection = {
+export type DraftSection = {
   id: string
   name: string
   fields: DraftField[]
 }
 
 /** Converts a saved structure into the blank editor state used by the template designer. */
-function makeDraftSections(savedTemplate: SavedTemplate): DraftSection[] {
+export function makeDraftSections(savedTemplate: SavedTemplate): DraftSection[] {
   return [...savedTemplate.sections]
     .sort((left, right) => left.position - right.position)
     .map((section) => {
@@ -87,7 +87,7 @@ function makeDraftSections(savedTemplate: SavedTemplate): DraftSection[] {
 }
 
 /** Interactive, session-only sample of a structure, used in the template designer's preview. */
-function TemplatePreview({ title, sections }: { title: string; sections: DraftSection[] }) {
+export function TemplatePreview({ title, sections }: { title: string; sections: DraftSection[] }) {
   const [values, setValues] = useState<Record<string, string>>({})
   const valueKeys = sections.flatMap((section) => section.fields.flatMap((field) => {
     if (field.type === "table") {
